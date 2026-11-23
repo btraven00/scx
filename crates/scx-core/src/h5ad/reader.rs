@@ -103,49 +103,49 @@ impl H5AdReader {
 
         let base = resolve_matrix_path(&file, layer)?;
 
-        // The matrix can be stored as a dense 2-D dataset or a sparse CSR group.
-        let is_dense = file.dataset(&base).is_ok() && file.group(&base).is_err();
-
-        let mut col_ptr = None;
-        let (n_obs, n_vars, indptr, dtype) = if base.is_empty() {
-            let n_obs = ad_read_df_index(&file, "obs")?.len();
-            let n_vars = ad_read_df_index(&file, "var")?.len();
-            let zeros = OnceLock::from(vec![0; n_obs + 1]);
-            (n_obs, n_vars, Some(zeros), DataType::F32)
-        } else if is_dense {
-            let ds = file.dataset(&base)?;
-            let sh = ds.shape();
-            if sh.len() != 2 {
-                return Err(ScxError::InvalidFormat(format!("dense {base} must be 2-D")));
+        // The matrix is a dense 2-D dataset or a sparse CSR/CSC group; an
+        // HDF5 object is never both, so failing to open a group means dense.
+        // An empty `base` means the file stores no matrix: X reads as all zero.
+        let (n_obs, n_vars, indptr, dtype, col_ptr) = match file.group(&base) {
+            _ if base.is_empty() => {
+                let n_obs = ad_read_df_index(&file, "obs")?.len();
+                let n_vars = ad_read_df_index(&file, "var")?.len();
+                let zeros = OnceLock::from(vec![0; n_obs + 1]);
+                (n_obs, n_vars, Some(zeros), DataType::F32, None)
             }
-            (sh[0], sh[1], None, value_dtype(&ds)?)
-        } else {
-            let grp = file.group(&base)?;
-            let dtype = value_dtype(&file.dataset(&format!("{base}/data"))?)?;
-            if is_csc(&grp) {
-                // Gene-major: streams by gene only, so the column pointer is
-                // kept apart from the (absent) row pointer.
-                let shape = read_shape(&grp)?;
-                let ptr = read_u64(&file.dataset(&format!("{base}/indptr"))?)?;
-                if ptr.len() != shape.1 + 1 {
-                    return Err(ScxError::InvalidFormat(format!(
-                        "{base}/indptr has {} entries, expected n_vars + 1 = {}",
-                        ptr.len(),
-                        shape.1 + 1
-                    )));
+            Err(_) => {
+                let ds = file.dataset(&base)?;
+                let sh = ds.shape();
+                if sh.len() != 2 {
+                    return Err(ScxError::InvalidFormat(format!("dense {base} must be 2-D")));
                 }
-                col_ptr = Some(ptr);
-                (shape.0, shape.1, None, dtype)
-            } else {
+                (sh[0], sh[1], None, value_dtype(&ds)?, None)
+            }
+            Ok(grp) => {
+                let dtype = value_dtype(&file.dataset(&format!("{base}/data"))?)?;
                 let shape = read_shape(&grp)?;
-                let len = file.dataset(&format!("{base}/indptr"))?.size();
-                if len != shape.0 + 1 {
-                    return Err(ScxError::InvalidFormat(format!(
-                        "{base}/indptr has {len} entries, expected n_rows + 1 = {}",
-                        shape.0 + 1
-                    )));
+                if is_csc(&grp) {
+                    // Gene-major: streams by gene only, so the column pointer is
+                    // kept apart from the (absent) row pointer.
+                    let ptr = read_u64(&file.dataset(&format!("{base}/indptr"))?)?;
+                    if ptr.len() != shape.1 + 1 {
+                        return Err(ScxError::InvalidFormat(format!(
+                            "{base}/indptr has {} entries, expected n_vars + 1 = {}",
+                            ptr.len(),
+                            shape.1 + 1
+                        )));
+                    }
+                    (shape.0, shape.1, None, dtype, Some(ptr))
+                } else {
+                    let len = file.dataset(&format!("{base}/indptr"))?.size();
+                    if len != shape.0 + 1 {
+                        return Err(ScxError::InvalidFormat(format!(
+                            "{base}/indptr has {len} entries, expected n_rows + 1 = {}",
+                            shape.0 + 1
+                        )));
+                    }
+                    (shape.0, shape.1, Some(OnceLock::new()), dtype, None)
                 }
-                (shape.0, shape.1, Some(OnceLock::new()), dtype)
             }
         };
 
@@ -441,7 +441,7 @@ pub(super) fn ad_read_categorical(file: &Group, grp_path: &str) -> Result<(Colum
 }
 
 /// The categorical `ordered` attribute: h5py writes a numpy bool (an HDF5
-/// enum), scx used to write a u8. Absent means unordered.
+/// enum), scx writes a u8, which anndata reads with bool. Absent means unordered.
 fn read_ordered_attr(grp: &Group) -> bool {
     let Ok(a) = grp.attr("ordered") else {
         return false;
