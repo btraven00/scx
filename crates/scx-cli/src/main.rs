@@ -894,8 +894,10 @@ async fn run() -> anyhow::Result<()> {
                 }
                 Some(Format::H5Ad) => {
                     let mut r = H5AdReader::open_layer(input_path, chunk, layer.as_deref())?;
-                    if r.x_source() != "X" {
-                        println!("matrix source: /{} (no /X)", r.x_source());
+                    match r.x_source() {
+                        "X" => {}
+                        "" => println!("matrix source: none (no /X or layers; X is all zero)"),
+                        src => println!("matrix source: /{src} (no /X)"),
                     }
                     inspect(&mut r, &input, "H5AD").await?;
                 }
@@ -973,8 +975,10 @@ async fn run() -> anyhow::Result<()> {
                         chunk,
                         layer.as_deref(),
                     )?;
-                    if r.x_source() != "X" {
-                        println!("matrix source: {} (no X)", r.x_source());
+                    match r.x_source() {
+                        "X" => {}
+                        "" => println!("matrix source: none (no X or layers; X is all zero)"),
+                        src => println!("matrix source: {src} (no X)"),
                     }
                     inspect(&mut r, &input, "Zarr (AnnData)").await?;
                 }
