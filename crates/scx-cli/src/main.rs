@@ -1603,14 +1603,14 @@ async fn convert_with_reader(
     // them is in memory, and none while the matrices are copied or streamed.
     drop((obs, var));
     release_freed_memory();
-    let mut obsm = if filter.includes("obsm") {
+    let mut obsm = if filter.includes_any("obsm") {
         reader.obsm().await?
     } else {
         Embeddings::default()
     };
     obsm.map
         .retain(|k, _| filter.includes(&format!("obsm:{k}")));
-    let mut varm = if filter.includes("varm") {
+    let mut varm = if filter.includes_any("varm") {
         reader.varm().await?
     } else {
         Varm::default()

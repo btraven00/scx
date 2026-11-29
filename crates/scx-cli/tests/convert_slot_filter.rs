@@ -169,3 +169,32 @@ fn file_with_a_csc_layer_converts() {
     );
     assert_eq!(layer_names(out.path()), ["dense"]);
 }
+
+/// `--only obsm:<key>` keeps that embedding: the slot is read when only one of
+/// its keys is named, as it already was for layers and obsp. Likewise varm.
+#[test]
+fn only_obsm_key_keeps_that_embedding() {
+    let input = fixture("zarr/varied.h5ad");
+    let out = tempfile::NamedTempFile::with_suffix(".h5ad").unwrap();
+    let res = convert(
+        &input,
+        out.path(),
+        &["--only", "obsm:int32,obsm:sparse_csr,varm:float32"],
+    );
+    assert_eq!(
+        res.status.code(),
+        Some(0),
+        "stderr:\n{}",
+        String::from_utf8_lossy(&res.stderr)
+    );
+    let mut r = H5AdReader::open(out.path(), 500).unwrap();
+    let mut obsm: Vec<String> = futures::executor::block_on(r.obsm())
+        .unwrap()
+        .map
+        .into_keys()
+        .collect();
+    obsm.sort();
+    assert_eq!(obsm, ["int32", "sparse_csr"]);
+    let varm = futures::executor::block_on(r.varm()).unwrap().map;
+    assert_eq!(varm.keys().collect::<Vec<_>>(), ["float32"]);
+}
