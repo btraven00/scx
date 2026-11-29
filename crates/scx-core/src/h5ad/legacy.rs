@@ -2,7 +2,7 @@
 //! `pbmc3k_processed` dataset is served in it):
 //!
 //! - `obs`, `var`, `raw.var` are compound datasets, one field per column plus
-//!   an `index` field, strings as fixed-length bytes;
+//!   an `index` field, strings as fixed-length bytes or variable-length;
 //! - a categorical column is its integer codes, with the levels in
 //!   `uns/<column>_categories`;
 //! - `obsm` and `varm` are compound datasets of `(n, k)` subarray fields;
@@ -19,7 +19,7 @@ use hdf5::types::{CompoundType, FloatSize, IntSize, TypeDescriptor};
 use hdf5::{Dataset, Group};
 
 use crate::error::{Result, ScxError};
-use crate::h5::read_field;
+use crate::h5::{read_field, read_vlen_str_field};
 use crate::h5_str::{read_str_attr, read_strings};
 use crate::ir::{Column, ColumnData, DenseMatrix};
 
@@ -66,8 +66,17 @@ pub(super) fn read_dataframe(file: &Group, path: &str) -> Result<(Vec<String>, V
     for f in &ty.fields {
         let name = f.name.as_str();
         let data = match &f.ty {
-            TypeDescriptor::FixedAscii(n) | TypeDescriptor::FixedUnicode(n) => {
-                let v = strings(&ds, name, *n)?;
+            TypeDescriptor::FixedAscii(_)
+            | TypeDescriptor::FixedUnicode(_)
+            | TypeDescriptor::VarLenAscii
+            | TypeDescriptor::VarLenUnicode => {
+                // Fixed-length bytes, or h5py `object` strings (scvelo's files).
+                let v = match f.ty {
+                    TypeDescriptor::FixedAscii(n) | TypeDescriptor::FixedUnicode(n) => {
+                        strings(&ds, name, n)?
+                    }
+                    _ => read_vlen_str_field(&ds, name, f.ty == TypeDescriptor::VarLenAscii)?,
+                };
                 if name == "index" {
                     index = Some(v);
                     continue;
