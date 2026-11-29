@@ -3,7 +3,8 @@
 //! Regression: scx ignored `raw`, so a normalised X went into Seurat's
 //! `counts` slot and the real counts were dropped. `raw.X` now fills `counts`
 //! and X goes to `data`, for both H5Seurat writers. A `raw` with a different
-//! gene set than X can't share X's assay, so X stays the counts there.
+//! gene set than X can't share X's assay, so X stays the counts there; h5ad
+//! and Zarr output keep it as raw.
 //!
 //! A gzip h5ad with sorted rows goes into a dgCMatrix h5seurat by copying
 //! X and raw.X as stored; unsorted rows fall back to streaming.
@@ -100,6 +101,51 @@ fn raw_with_other_genes_leaves_x_as_counts() {
         &["--dgcmatrix"],
     );
     assert_eq!(slot(out.path(), "counts"), counts(4, 0.5));
+}
+
+/// Into h5ad and Zarr, a raw with more genes than X (frozen before gene
+/// filtering) is kept with its own genes, as anndata keeps it.
+#[test]
+fn raw_with_other_genes_is_kept_in_h5ad_and_zarr() {
+    futures::executor::block_on(raw_with_other_genes_kept());
+}
+
+async fn raw_with_other_genes_kept() {
+    use scx_core::stream::DatasetReader;
+    let src = fixture("tiny_raw_subset.h5ad");
+    let dir = tempfile::tempdir().unwrap();
+    let want_genes = {
+        let mut r = scx_core::h5ad::H5AdReader::open(&src, 100).unwrap();
+        r.raw_var().await.unwrap().unwrap().index
+    };
+    assert_eq!(want_genes.len(), 5);
+    for ext in ["h5ad", "zarr"] {
+        let out = dir.path().join(format!("out.{ext}"));
+        convert(&src, &out, &[]);
+        let mut r = scx_core::open(out.to_str().unwrap(), &scx_core::OpenOptions::new(100))
+            .await
+            .unwrap();
+        assert_eq!(r.shape(), (6, 4), "{ext}");
+        let meta = r.raw_meta().await.unwrap().expect(ext);
+        assert_eq!(meta.shape, (6, 5), "{ext}");
+        assert_eq!(
+            r.raw_var().await.unwrap().unwrap().index,
+            want_genes,
+            "{ext}"
+        );
+        let mut dense = vec![vec![0.0; 5]; 6];
+        let mut s = r.raw_stream(&meta, 4);
+        while let Some(c) = s.next().await {
+            let c = c.unwrap();
+            let v = c.data.data.to_f64();
+            for k in 0..c.nrows {
+                for j in c.data.indptr[k] as usize..c.data.indptr[k + 1] as usize {
+                    dense[c.row_offset + k][c.data.indices[j] as usize] = v[j];
+                }
+            }
+        }
+        assert_eq!(dense, counts(5, 1.0), "{ext}");
+    }
 }
 
 /// `scx convert` at info level; its log, which names copied matrices.

@@ -936,16 +936,10 @@ impl DatasetReader for H5AdReader {
             Err(_) if file.group("raw/X").is_ok() => ad_read_sparse_meta(&file, "raw", "raw/X")?,
             Err(_) => return Ok(None),
         };
-        // raw is often frozen before gene filtering, so it can hold more genes
-        // than X. Then it is not X's counts and has no slot beside X.
-        let same_genes = meta.shape == (self.n_obs, self.n_vars)
-            && file.group("raw/var").is_ok()
-            && ad_read_df_index(&file, "raw/var")? == ad_read_df_index(&file, "var")?;
-        if !same_genes {
-            tracing::warn!(
-                shape = ?meta.shape,
-                "raw/X does not have X's cells and genes; it is not used as counts"
-            );
+        // raw keeps X's cells, but is often frozen before gene filtering and
+        // so can hold more genes (h5seurat::auto_counts_source checks).
+        if meta.shape.0 != self.n_obs {
+            tracing::warn!(shape = ?meta.shape, "raw/X does not have X's cells; it is not read");
             return Ok(None);
         }
         Ok(Some(meta))
