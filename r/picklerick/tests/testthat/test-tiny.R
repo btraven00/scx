@@ -35,6 +35,13 @@ test_that("inspect reports format and shape of the 10x and MTX fixtures", {
   }
 })
 
+test_that("inspect returns nnz as a double, which does not wrap past 2^31", {
+  i <- inspect(tiny("tiny_10x.h5"))
+  expect_type(i$x_stats$nnz, "double")
+  expect_identical(i$x_stats$nnz, as.double(sum(expected()$counts != 0)))
+  expect_type(inspect(tiny("tiny.h5ad"))$layers$nnz, "double")
+})
+
 test_that("convert to h5ad round-trips the matrix", {
   skip_if_not_installed("SingleCellExperiment")
   out <- tempfile(fileext = ".h5ad")
