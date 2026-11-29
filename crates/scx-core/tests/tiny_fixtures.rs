@@ -486,16 +486,23 @@ async fn edge_csc_layer_reads_like_dense() {
 /// types; int codes plus `uns/<col>_categories` become a categorical; the
 /// compound obsm/varm become matrices; the h5sparse X streams; the graph in
 /// `uns/neighbors` becomes obsp and, like the levels, leaves uns.
+/// With fixed-length strings (scanpy's pbmc3k) and variable-length ones
+/// (scvelo's files, whose object index was refused).
 #[tokio::test]
 async fn h5ad_legacy_pre_0_7() {
+    check_legacy("tiny_legacy.h5ad").await;
+    check_legacy("tiny_legacy_vlen.h5ad").await;
+}
+
+async fn check_legacy(name: &str) {
     use scx_core::detect::{detect, Format};
     let e = expected();
-    assert_eq!(detect(&tiny("tiny_legacy.h5ad")), Some(Format::H5Ad));
-    check_matrix("tiny_legacy.h5ad", "X").await;
-    check_obs_names("tiny_legacy.h5ad").await;
-    check_cell_type("tiny_legacy.h5ad").await;
+    assert_eq!(detect(&tiny(name)), Some(Format::H5Ad));
+    check_matrix(name, "X").await;
+    check_obs_names(name).await;
+    check_cell_type(name).await;
 
-    let mut r = open("tiny_legacy.h5ad").await;
+    let mut r = open(name).await;
     let obs = r.obs().await.unwrap();
     let col = |n: &str| obs.columns.iter().find(|c| c.name == n).unwrap();
     let types: Vec<(&str, &str)> = obs

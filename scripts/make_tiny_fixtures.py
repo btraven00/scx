@@ -29,6 +29,8 @@
                             compound obs/var/obsm/varm, an h5sparse CSR X,
                             categorical levels in uns/<col>_categories, the
                             graph in uns/neighbors
+    tiny_legacy_vlen.h5ad   the same with variable-length string fields
+                            (scvelo's dentategyrus and pancreas files)
     tiny.h5mu               MuData (written by mudata): modality rna (CSR
                             counts) and prot (the ADT counts, dense)
 
@@ -227,11 +229,16 @@ def write_edge_h5ad():
     a.write_zarr(OUT / "tiny_edge.zarr", convert_strings_to_categoricals=False)
 
 
-def write_legacy_h5ad():
-    """The anndata < 0.7 layout, written with h5py as that anndata did."""
+def write_legacy_h5ad(name="tiny_legacy.h5ad", vlen=False):
+    """The anndata < 0.7 layout, written with h5py as that anndata did.
+    `vlen` stores the strings as h5py `object` (variable-length) fields, as in
+    scvelo's dentategyrus and pancreas files."""
     gz = dict(compression="gzip")
-    S = lambda xs: np.array([x.encode() for x in xs])  # fixed-length bytes
-    with h5py.File(OUT / "tiny_legacy.h5ad", "w") as f:
+    if vlen:
+        S = lambda xs: np.array(list(xs), dtype=h5py.string_dtype())
+    else:
+        S = lambda xs: np.array([x.encode() for x in xs])  # fixed-length bytes
+    with h5py.File(OUT / name, "w") as f:
         x = sp.csr_matrix(X)
         g = f.create_group("X")
         g.attrs["h5sparse_format"] = "csr"
@@ -246,8 +253,13 @@ def write_legacy_h5ad():
              S(DONOR), np.array(N_COUNTS, np.int64)],
             names=["index", "cell_type", "score", "is_doublet", "donor", "n_counts"],
         )
+        var = np.rec.fromarrays([S(GENES), S(SYMBOLS)], names=["index", "gene_symbol"])
+        if vlen:  # np.rec drops h5py's string tag from object fields
+            str_t = h5py.string_dtype()
+            obs = obs.astype([(n, str_t if obs.dtype[n] == object else obs.dtype[n]) for n in obs.dtype.names])
+            var = var.astype([(n, str_t) for n in var.dtype.names])
         f.create_dataset("obs", data=obs, **gz)
-        f.create_dataset("var", data=np.rec.fromarrays([S(GENES), S(SYMBOLS)], names=["index", "gene_symbol"]), **gz)
+        f.create_dataset("var", data=var, **gz)
         sub = lambda name, m: np.array(
             [(row,) for row in m], dtype=[(name, m.dtype, (m.shape[1],))]
         )
@@ -396,6 +408,7 @@ def main():
     write_raw_gzip_h5ad()
     write_edge_h5ad()
     write_legacy_h5ad()
+    write_legacy_h5ad("tiny_legacy_vlen.h5ad", vlen=True)
     write_h5mu()
     write_10x()
     write_mtx()
