@@ -13,6 +13,7 @@ pub mod api;
 #[cfg(feature = "bixverse")]
 pub mod bixverse;
 pub mod bpcells;
+pub(crate) mod categorical;
 pub mod concat;
 pub mod detect;
 pub mod diff;
