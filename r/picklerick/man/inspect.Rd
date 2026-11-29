@@ -22,6 +22,9 @@ A named list with:
 \item{obs_cols}{Character vector of cell metadata column names.}
 \item{var_cols}{Character vector of feature metadata column names.}
 \item{obsm_keys}{Character vector of low-dimensional embedding keys.}
+\item{x_stats}{List with \code{nnz}, \code{nnz_q1}, \code{nnz_med}, \code{nnz_q3}, \code{nnz_max}
+for a sparse X (stored values per cell); \code{NULL} for a dense X. \code{nnz} is
+a double throughout, exact past 2^31.}
 \item{layers}{Named list with parallel vectors \code{name}, \code{nnz}, \code{nnz_q1},
 \code{nnz_med}, \code{nnz_q3}, \code{nnz_max} — one entry per layer.}
 \item{uns_keys}{Character vector of unstructured metadata keys.}

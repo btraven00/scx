@@ -316,7 +316,8 @@ async fn collect_info(
     // Returned as parallel named vectors — R-idiomatic, avoids nested list issues.
     fn sparse_stats(metas: &[scx_core::ir::SparseMatrixMeta]) -> Robj {
         let mut names: Vec<String>  = Vec::new();
-        let mut nnz_vec: Vec<i32>   = Vec::new();
+        // nnz as an R double: an i32 wraps past 2^31 stored values (atlas scale).
+        let mut nnz_vec: Vec<f64>   = Vec::new();
         let mut q1_vec:  Vec<i32>   = Vec::new();
         let mut med_vec: Vec<i32>   = Vec::new();
         let mut q3_vec:  Vec<i32>   = Vec::new();
@@ -327,7 +328,7 @@ async fn collect_info(
             let n = per_row.len();
             let q = |p: f64| if n == 0 { 0i32 } else { per_row[(p * (n - 1) as f64).round() as usize] as i32 };
             names.push(m.name.clone());
-            nnz_vec.push(m.indptr.last().copied().unwrap_or(0) as i32);
+            nnz_vec.push(m.indptr.last().copied().unwrap_or(0) as f64);
             q1_vec.push(q(0.25));
             med_vec.push(q(0.5));
             q3_vec.push(q(0.75));
@@ -342,7 +343,7 @@ async fn collect_info(
     // X nnz stats from indptr (empty for dense/BPCells)
     let x_indptr = reader.x_indptr();
     let x_stats: Robj = if x_indptr.len() > 1 {
-        let nnz = *x_indptr.last().unwrap() as i32;
+        let nnz = *x_indptr.last().unwrap() as f64;
         let mut per_row: Vec<u64> = x_indptr.windows(2).map(|w| w[1] - w[0]).collect();
         per_row.sort_unstable();
         let n = per_row.len();
