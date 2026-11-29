@@ -1,7 +1,8 @@
 //! Streaming concatenation along the obs (cell) axis: many datasets → one h5ad.
+//! For the time being, we only consider h5ad as output; it could be decoupled.
 //!
 //! Mirrors `anndata.concat()` vocabulary and defaults (`join`, `label`, `keys`,
-//! `index_unique`, `merge`) so users familiar with AnnData get no surprises.
+//! `index_unique`, `merge`) so users familiar with AnnData get intuitive use.
 //!
 //! Bounded memory: the count matrix and every layer are streamed chunk-by-chunk
 //! straight into the writer.  obs/var/obsm are materialised, as everywhere else
@@ -985,6 +986,40 @@ mod tests {
             ColumnData::Categorical { codes, levels, .. } => {
                 assert_eq!(levels, sv(&["x", "y", "z"]), "no spurious \"NA\" level");
                 assert_eq!([codes[0], codes[2], codes[3]], [0, 1, 2]);
+            }
+            _ => panic!("expected categorical"),
+        }
+    }
+
+    #[test]
+    fn concat_categorical_out_of_range_code_becomes_first_level() {
+        // b's second row is present (not masked) but code 5 points past its 2 levels.
+        let a = Column::new(
+            "c",
+            ColumnData::Categorical {
+                codes: vec![0, 1],
+                levels: sv(&["x", "y"]),
+                ordered: false,
+                level_type: crate::ir::LevelType::Str,
+            },
+        );
+        let b = Column::new(
+            "c",
+            ColumnData::Categorical {
+                codes: vec![0, 5],
+                levels: sv(&["y", "z"]),
+                ordered: false,
+                level_type: crate::ir::LevelType::Str,
+            },
+        );
+        let (data, missing) = concat_column(&[Some(&a), Some(&b)], &[2, 2]);
+
+        assert_eq!(missing, [false, false, false, false]);
+        match data {
+            ColumnData::Categorical { codes, levels, .. } => {
+                assert_eq!(levels, sv(&["x", "y", "z"]));
+                assert_eq!(codes, [0, 1, 1, 0]);
+                assert_eq!(levels[codes[3] as usize], "x");
             }
             _ => panic!("expected categorical"),
         }
