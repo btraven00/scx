@@ -637,57 +637,60 @@ fn concat_data(cols: &[Option<&ColumnData>], lens: &[usize]) -> ColumnData {
             }
             ColumnData::String(out)
         }
-        Kind::Cat => {
-            // Order survives only when every input is ordered over the same
-            // levels, as in pandas.
-            let first_levels = match cols.iter().flatten().next() {
-                Some(ColumnData::Categorical { levels, .. }) => Some(levels),
-                _ => None,
-            };
-            let ordered = cols.iter().flatten().all(|c| {
-                matches!(c, ColumnData::Categorical { levels, ordered: true, .. }
-                    if Some(levels) == first_levels)
-            });
-            // Typed levels survive only when every input is a categorical
-            // with the same level type; anything else mixes in strings.
-            let mut types = cols.iter().flatten().map(|c| match c {
-                ColumnData::Categorical { level_type, .. } => *level_type,
-                _ => crate::ir::LevelType::Str,
-            });
-            let first = types.next().unwrap_or_default();
-            let level_type = if types.all(|t| t == first) {
-                first
-            } else {
-                crate::ir::LevelType::Str
-            };
-            let mut b = CatBuilder::default();
-            for (c, &n) in cols.iter().zip(lens) {
-                match c {
-                    Some(ColumnData::Categorical { codes, levels, .. }) => {
-                        let remap: Vec<u32> = levels.iter().map(|l| b.level(l)).collect();
-                        // A masked code is a placeholder; any in-range value will do.
-                        b.codes.extend(
-                            codes
-                                .iter()
-                                .map(|&c| remap.get(c as usize).copied().unwrap_or(0)),
-                        );
-                    }
-                    Some(other) => {
-                        for s in col_str(other) {
-                            let code = b.level(&s);
-                            b.codes.push(code);
-                        }
-                    }
-                    None => b.codes.extend(std::iter::repeat_n(0, n)),
+        Kind::Cat => concat_cat(cols, lens),
+    }
+}
+
+/// The categorical arm of `concat_data`.
+fn concat_cat(cols: &[Option<&ColumnData>], lens: &[usize]) -> ColumnData {
+    // Order survives only when every input is ordered over the same
+    // levels, as in pandas.
+    let first_levels = match cols.iter().flatten().next() {
+        Some(ColumnData::Categorical { levels, .. }) => Some(levels),
+        _ => None,
+    };
+    let ordered = cols.iter().flatten().all(|c| {
+        matches!(c, ColumnData::Categorical { levels, ordered: true, .. }
+            if Some(levels) == first_levels)
+    });
+    // Typed levels survive only when every input is a categorical
+    // with the same level type; anything else mixes in strings.
+    let mut types = cols.iter().flatten().map(|c| match c {
+        ColumnData::Categorical { level_type, .. } => *level_type,
+        _ => crate::ir::LevelType::Str,
+    });
+    let first = types.next().unwrap_or_default();
+    let level_type = if types.all(|t| t == first) {
+        first
+    } else {
+        crate::ir::LevelType::Str
+    };
+    let mut b = CatBuilder::default();
+    for (c, &n) in cols.iter().zip(lens) {
+        match c {
+            Some(ColumnData::Categorical { codes, levels, .. }) => {
+                let remap: Vec<u32> = levels.iter().map(|l| b.level(l)).collect();
+                // A masked code is a placeholder; any in-range value will do.
+                b.codes.extend(
+                    codes
+                        .iter()
+                        .map(|&c| remap.get(c as usize).copied().unwrap_or(0)),
+                );
+            }
+            Some(other) => {
+                for s in col_str(other) {
+                    let code = b.level(&s);
+                    b.codes.push(code);
                 }
             }
-            ColumnData::Categorical {
-                codes: b.codes,
-                levels: b.levels,
-                ordered,
-                level_type,
-            }
+            None => b.codes.extend(std::iter::repeat_n(0, n)),
         }
+    }
+    ColumnData::Categorical {
+        codes: b.codes,
+        levels: b.levels,
+        ordered,
+        level_type,
     }
 }
 
