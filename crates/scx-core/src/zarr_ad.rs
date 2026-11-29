@@ -109,6 +109,12 @@ impl ZarrAdReader {
         let base = resolve_matrix_path(&store, layer)?;
         let mut col_ptr = None;
         let (n_obs, n_vars, indptr, dtype) = match node(&store, &base) {
+            _ if base.is_empty() => {
+                let n_obs = read_dataframe(&store, "obs")?.0.len();
+                let n_vars = read_dataframe(&store, "var")?.0.len();
+                let zeros = OnceLock::from(vec![0; n_obs + 1]);
+                (n_obs, n_vars, Some(zeros), DataType::F32)
+            }
             Some(Node::Array(arr)) => {
                 let sh = arr.shape();
                 if sh.len() != 2 {
@@ -160,7 +166,8 @@ impl ZarrAdReader {
         })
     }
 
-    /// The node the matrix is read from — `"X"` or `"layers/<name>"`.
+    /// The node the matrix is read from — `"X"` or `"layers/<name>"`, or `""`
+    /// when the store holds no matrix (X reads as all zero).
     pub fn x_source(&self) -> &str {
         &self.x_path
     }
@@ -416,16 +423,14 @@ fn resolve_matrix_path(store: &Store, layer: Option<&str>) -> Result<String> {
     if node(store, "X").is_some() {
         return Ok("X".to_string());
     }
-    if !is_group(store, "layers") {
-        return Err(ScxError::InvalidFormat(
-            "missing X and no layers to fall back to".into(),
-        ));
-    }
-    let names = children(store, "layers");
+    let names = if is_group(store, "layers") {
+        children(store, "layers")
+    } else {
+        Vec::new()
+    };
     match names.as_slice() {
-        [] => Err(ScxError::InvalidFormat(
-            "missing X and layers is empty".into(),
-        )),
+        // No matrix at all (`X=None`): X is all zero.
+        [] => Ok(String::new()),
         [only] => Ok(format!("layers/{only}")),
         many => match many.iter().find(|n| *n == "counts" || *n == "X") {
             Some(n) => Ok(format!("layers/{n}")),
@@ -1137,6 +1142,11 @@ impl DatasetReader for ZarrAdReader {
         let base = self.x_path.clone();
         let (n_obs, n_vars, dtype) = (self.n_obs, self.n_vars, self.dtype);
         let this = &*self;
+        if base.is_empty() {
+            return row_range_chunks(n_obs, ranges, this.chunk_size, move |rows| {
+                Ok(MatrixChunk::zeros(rows, n_vars, dtype))
+            });
+        }
         let Some(cell) = &this.indptr else {
             return row_range_chunks(n_obs, ranges, this.chunk_size, move |rows| {
                 read_dense_chunk(&store, &base, rows, n_vars, Some(dtype))

@@ -21,6 +21,23 @@ pub struct MatrixChunk {
     pub data: SparseMatrixCSR,
 }
 
+impl MatrixChunk {
+    /// `rows` of an all-zero matrix with `n_cols` columns: the X of an
+    /// AnnData that stores none (no X, no layers).
+    pub fn zeros(rows: std::ops::Range<usize>, n_cols: usize, dtype: DataType) -> Self {
+        MatrixChunk {
+            row_offset: rows.start,
+            nrows: rows.len(),
+            data: SparseMatrixCSR {
+                shape: (rows.len(), n_cols),
+                indptr: vec![0; rows.len() + 1],
+                indices: Vec::new(),
+                data: TypedVec::empty(dtype),
+            },
+        }
+    }
+}
+
 /// Metadata for a named sparse matrix (shape + indptr) used as a streaming handle.
 /// The indptr is loaded upfront (cheap: n_obs+1 entries); data/indices are streamed.
 #[derive(Debug, Clone)]

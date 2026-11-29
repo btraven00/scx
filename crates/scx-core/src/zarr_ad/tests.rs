@@ -577,6 +577,37 @@ async fn without_x_layers_resolve_like_h5ad() {
     assert!(H5AdReader::open(fixture("nox_many.h5ad"), CHUNK).is_err());
 }
 
+/// An AnnData with no X and no layers (anndata's `X=None`, e.g. obs + obsp
+/// only) opens with an all-zero X shaped by obs and var, in h5ad (no layers
+/// group) and Zarr (an empty one).
+#[tokio::test]
+async fn without_x_or_layers_x_is_all_zero() {
+    let dir = tempfile::tempdir().unwrap();
+    let h5 = dir.path().join("nox.h5ad");
+    std::fs::copy(fixture("nox_one.h5ad"), &h5).unwrap();
+    hdf5::File::open_rw(&h5).unwrap().unlink("layers").unwrap();
+    let zarr = dir.path().join("nox.zarr");
+    copy_dir(&fixture("nox_one_v3.zarr"), &zarr);
+    std::fs::remove_dir_all(zarr.join("layers/only")).unwrap();
+
+    let want = H5AdReader::open(fixture("nox_one.h5ad"), CHUNK)
+        .unwrap()
+        .shape();
+    let mut h = H5AdReader::open(&h5, CHUNK).unwrap();
+    let mut z = ZarrAdReader::open(&zarr, CHUNK).unwrap();
+    assert_eq!((h.x_source(), z.x_source()), ("", ""));
+    assert_eq!((h.shape(), z.shape()), (want, want));
+    assert_eq!(h.x_indptr(), vec![0; want.0 + 1]);
+    let rows_nnz = |c: Vec<MatrixChunk>| -> (usize, usize) {
+        let nnz = c.iter().map(|c| c.data.indices.len()).sum();
+        (c.iter().map(|c| c.nrows).sum(), nnz)
+    };
+    let hc: Vec<_> = h.x_stream().map(|c| c.unwrap()).collect().await;
+    let zc: Vec<_> = z.x_stream().map(|c| c.unwrap()).collect().await;
+    assert_eq!(rows_nnz(hc), (want.0, 0));
+    assert_eq!(rows_nnz(zc), (want.0, 0));
+}
+
 /// X stored as CSC streams by gene exactly as h5ad's does, and by cell it
 /// refuses rather than being misread as CSR.
 #[tokio::test]

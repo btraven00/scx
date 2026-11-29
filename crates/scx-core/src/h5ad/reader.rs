@@ -48,7 +48,8 @@ pub struct H5AdReader {
     chunk_size: usize,
     dtype: DataType,
     /// Base HDF5 path the matrix is read from: `"X"`, or `"layers/<name>"` when
-    /// X is absent (or a layer was requested explicitly).
+    /// X is absent (or a layer was requested explicitly), or `""` when there is
+    /// neither (X reads as all zero).
     x_path: String,
     /// HDF5 group holding the AnnData: `"/"` for `.h5ad`, `"mod/<name>"`
     /// for one modality of a MuData `.h5mu`.
@@ -106,7 +107,12 @@ impl H5AdReader {
         let is_dense = file.dataset(&base).is_ok() && file.group(&base).is_err();
 
         let mut col_ptr = None;
-        let (n_obs, n_vars, indptr, dtype) = if is_dense {
+        let (n_obs, n_vars, indptr, dtype) = if base.is_empty() {
+            let n_obs = ad_read_df_index(&file, "obs")?.len();
+            let n_vars = ad_read_df_index(&file, "var")?.len();
+            let zeros = OnceLock::from(vec![0; n_obs + 1]);
+            (n_obs, n_vars, Some(zeros), DataType::F32)
+        } else if is_dense {
             let ds = file.dataset(&base)?;
             let sh = ds.shape();
             if sh.len() != 2 {
@@ -156,7 +162,8 @@ impl H5AdReader {
         })
     }
 
-    /// The HDF5 path the matrix is read from — `"X"` or `"layers/<name>"`.
+    /// The HDF5 path the matrix is read from — `"X"` or `"layers/<name>"`,
+    /// or `""` when the file stores no matrix (X reads as all zero).
     pub fn x_source(&self) -> &str {
         &self.x_path
     }
@@ -191,6 +198,7 @@ impl H5AdReader {
 /// - `None` with `/X` present → `"X"`.
 /// - `None` with `/X` absent → fall back to a layer: the sole layer if there's
 ///   exactly one, else one named `counts`/`X`, else an error listing choices.
+/// - `None` with neither → `""`: X is an all-zero n_obs x n_vars matrix.
 fn resolve_matrix_path(file: &Group, layer: Option<&str>) -> Result<String> {
     if let Some(name) = layer {
         let p = format!("layers/{name}");
@@ -207,14 +215,13 @@ fn resolve_matrix_path(file: &Group, layer: Option<&str>) -> Result<String> {
     }
 
     // X absent — try to promote a layer.
-    let layers = file
+    let names = file
         .group("layers")
-        .map_err(|_| ScxError::InvalidFormat("missing /X and no /layers to fall back to".into()))?;
-    let names = layers.member_names().unwrap_or_default();
+        .and_then(|g| g.member_names())
+        .unwrap_or_default();
     match names.as_slice() {
-        [] => Err(ScxError::InvalidFormat(
-            "missing /X and /layers is empty".into(),
-        )),
+        // No matrix at all (anndata writes no /X for `X=None`): X is all zero.
+        [] => Ok(String::new()),
         [only] => Ok(format!("layers/{only}")),
         many => {
             let pick = many.iter().find(|n| *n == "counts" || *n == "X");
@@ -976,6 +983,11 @@ impl DatasetReader for H5AdReader {
             return error_stream(GENE_MAJOR_X.into());
         }
         let this = &*self;
+        if this.x_path.is_empty() {
+            return row_range_chunks(this.n_obs, ranges, this.chunk_size, move |rows| {
+                Ok(MatrixChunk::zeros(rows, this.n_vars, this.dtype))
+            });
+        }
         let whole = normalize_ranges(ranges.clone()) == [0..this.n_obs];
         // A whole-matrix stream reads the full row pointer once; a row-range
         // stream reads each block's part of it, unless it is already loaded.
