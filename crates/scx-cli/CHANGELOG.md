@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.6.3](https://github.com/btraven00/scx/compare/scx-cli-v0.6.2...scx-cli-v0.6.3) (2026-11-29)
+
+
+### Features
+
+* **cli:** convert writes an h5ad to stdout with - as the output, and --only/--exclude select obs and var columns ([ca5621e](https://github.com/btraven00/scx/commit/ca5621e9fa61d24efee44b280ee5cbd19da1d784))
+* **core:** put Visium HD parquet positions behind a visium-hd feature ([2dc724d](https://github.com/btraven00/scx/commit/2dc724df50cfc910a1d0ec41765c392b24f307da))
+* **rds:** --object reads one object of a file that holds several ([18c0c8d](https://github.com/btraven00/scx/commit/18c0c8d27fe3995c5dd4cab09303ed798b249c59))
+
+
+### Bug Fixes
+
+* **cli:** --only obsm:KEY keeps that embedding ([97c7529](https://github.com/btraven00/scx/commit/97c7529f261d6b595e3112b69250cb2b83bfc603))
+* **cli:** inspect no longer summarises fractional obs columns as bool-like ([e02d855](https://github.com/btraven00/scx/commit/e02d855abcb4c981d707a2b8ecc7fc749f98e625))
+* **core:** keep a raw with more genes than X in h5ad and Zarr output ([54a1a05](https://github.com/btraven00/scx/commit/54a1a059e011c092d4575d52ebbccd4e95143da1))
+* **core:** open an AnnData that stores no X and no layers ([dd72cd7](https://github.com/btraven00/scx/commit/dd72cd73cfee6acbec6307ade68855bb7fe95824))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * scx-core bumped from 0.6.2 to 0.6.3
+
 ## [0.6.2](https://github.com/btraven00/scx/compare/scx-cli-v0.6.1...scx-cli-v0.6.2) (2026-11-12)
 
 
