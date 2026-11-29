@@ -700,7 +700,7 @@ async fn malformed_stores_are_reported() {
 }
 
 /// raw/X reads like X when it has X's cells and genes, sparse or dense;
-/// with other genes, or none written, there is no raw.
+/// with none written there is no raw.
 #[tokio::test]
 async fn raw_with_x_genes_reads_like_x() {
     let dir = tempfile::tempdir().unwrap();
@@ -734,9 +734,12 @@ async fn raw_with_x_genes_reads_like_x() {
         assert_eq!(raw, chunks(z.x_stream()).await, "{name}");
     }
 
-    let p = with_raw("other_genes", "small_v3.zarr", "X");
+    // Without raw/var there are no gene names for it: copy_raw skips it.
+    let p = with_raw("no_raw_var", "small_v3.zarr", "X");
     std::fs::remove_dir_all(p.join("raw/var")).unwrap();
-    assert!(raw_meta(&p).unwrap().is_none());
+    assert!(raw_meta(&p).unwrap().is_some());
+    let mut z = ZarrAdReader::open(&p, CHUNK).unwrap();
+    assert!(z.raw_var().await.unwrap().is_none());
 
     let e = raw_meta(&with_raw("rank1", "small_v3.zarr", "obs/score"))
         .unwrap_err()

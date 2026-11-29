@@ -36,7 +36,21 @@ pub async fn auto_counts_source(
     if layer_metas.iter().any(|m| m.name == "counts") {
         return Ok(Some(CountsSource::Layer));
     }
-    Ok(reader.raw_meta().await?.map(CountsSource::Raw))
+    let Some(raw) = reader.raw_meta().await? else {
+        return Ok(None);
+    };
+    // A raw with other genes than X (frozen before gene filtering) cannot be
+    // the counts of X's features.
+    let same_genes = raw.shape.1 == reader.shape().1
+        && reader.raw_var().await?.map(|v| v.index) == Some(reader.var().await?.index);
+    if !same_genes {
+        tracing::warn!(
+            shape = ?raw.shape,
+            "raw/X does not have X's genes; it is not used as counts, and h5seurat has no raw"
+        );
+        return Ok(None);
+    }
+    Ok(Some(CountsSource::Raw(raw)))
 }
 
 #[cfg(test)]

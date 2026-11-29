@@ -1074,15 +1074,9 @@ impl DatasetReader for ZarrAdReader {
             }
             Some(Node::Group(_)) => sparse_meta(&self.store, "raw", "raw/X")?,
         };
-        // As in h5ad: raw with other genes than X has no slot beside X.
-        let same_genes = meta.shape == (self.n_obs, self.n_vars)
-            && node(&self.store, "raw/var").is_some()
-            && read_dataframe(&self.store, "raw/var")?.0 == read_dataframe(&self.store, "var")?.0;
-        if !same_genes {
-            tracing::warn!(
-                shape = ?meta.shape,
-                "raw/X does not have X's cells and genes; it is not used"
-            );
+        // As in h5ad: raw has X's cells, but may have other genes.
+        if meta.shape.0 != self.n_obs {
+            tracing::warn!(shape = ?meta.shape, "raw/X does not have X's cells; it is not read");
             return Ok(None);
         }
         Ok(Some(meta))

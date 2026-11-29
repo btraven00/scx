@@ -223,9 +223,9 @@ pub trait DatasetReader: Send {
         Ok(Vec::new())
     }
 
-    /// AnnData's `raw.X`, when it has exactly X's cells and genes and so can
-    /// stand in as X's counts. `None` for formats without `raw`, and when
-    /// `raw` keeps a different gene set. Stream it with `raw_stream`.
+    /// AnnData's `raw.X`: X's cells, and its own genes (`raw_var`), often
+    /// more than X's. `None` for formats without `raw`. Stream it with
+    /// `raw_stream`.
     async fn raw_meta(&mut self) -> Result<Option<SparseMatrixMeta>> {
         Ok(None)
     }
