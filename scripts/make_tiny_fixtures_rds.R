@@ -68,6 +68,19 @@ v4 <- make("v3")
 stopifnot(class(v4[["RNA"]]) == "Assay")
 saveRDS(v4, file.path(dir, "tiny_v4.rds"))
 
+# An SCTransform()ed object: an `SCTAssay` (Seurat's subclass of `Assay`, with
+# the same counts/data/scale.data slots plus SCTModel.list) as the active
+# assay. The file records only the class name, so no Seurat is needed: the RNA
+# assay is relabelled, with data doubled so the two assays can be told apart.
+sct <- v4[["RNA"]]
+sct@data <- sct@data * 2
+attr(sct, "SCTModel.list") <- list()
+attr(sct, "class") <- structure("SCTAssay", package = "Seurat")
+sct4 <- v4
+sct4@assays$SCT <- sct
+sct4@active.assay <- "SCT"
+saveRDS(sct4, file.path(dir, "tiny_v4_sct.rds"))
+
 v5 <- make("v5")
 stopifnot(class(v5[["RNA"]]) == "Assay5")
 saveRDS(v5, file.path(dir, "tiny_v5.rds"))
