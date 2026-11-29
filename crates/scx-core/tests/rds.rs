@@ -788,3 +788,27 @@ fn nested_object_is_picked_by_path() {
         err(Some("seus$x"))
     );
 }
+
+/// The `data` layer's stored values, summed.
+fn data_sum(r: &mut dyn scx_core::stream::DatasetReader) -> f64 {
+    let metas = block_on(r.layer_metas()).unwrap();
+    let data = metas.iter().find(|m| m.name == "data").unwrap();
+    block_on(r.layer_stream(data, 4).collect::<Vec<_>>())
+        .into_iter()
+        .map(|c| c.unwrap().data.data.to_f64().iter().sum::<f64>())
+        .sum()
+}
+
+/// An SCTAssay (SCTransform's subclass of Assay, here the active assay) reads
+/// like an Assay: plain open takes it, and its layers are its own (the fixture
+/// doubles SCT's data), while --assay RNA still reads the RNA assay.
+#[test]
+fn sct_assay_reads_like_an_assay() {
+    check("tiny_v4_sct.rds");
+    let p = tiny("tiny_v4_sct.rds");
+    let mut sct = scx_core::rds::RdsSeuratReader::open(&p, 4, None, None).unwrap();
+    let mut rna = scx_core::rds::RdsSeuratReader::open(&p, 4, Some("RNA"), None).unwrap();
+    let (s, r) = (data_sum(&mut sct), data_sum(&mut rna));
+    assert!(r > 0.0);
+    assert_eq!(s, 2.0 * r);
+}

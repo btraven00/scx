@@ -736,14 +736,16 @@ fn pick_layers<'a>(a: &'a Node, layer: &str) -> Result<Vec<(String, &'a Node)>> 
             .zip(layers.items().iter().map(|(_, n)| n))
             .filter(|(n, _)| n == layer || n.starts_with(&prefix))
             .collect()
-    } else if a.has_class("Assay") {
+    } else if a.has_class("Assay") || a.has_class("SCTAssay") {
+        // SCTAssay (SCTransform's output) extends Assay with the same slots;
+        // an .rds records only the subclass name.
         match a.attr(layer) {
             Some(m) if !m.is_null() => vec![(layer.to_string(), m)],
             _ => Vec::new(),
         }
     } else {
         return Err(bad(format!(
-            "assay class {:?} is not supported (Assay or Assay5 only)",
+            "assay class {:?} is not supported (Assay, SCTAssay or Assay5 only)",
             a.class()
         )));
     };
