@@ -119,7 +119,12 @@ async fn raw_with_other_genes_kept() {
         r.raw_var().await.unwrap().unwrap().index
     };
     assert_eq!(want_genes.len(), 5);
-    for ext in ["h5ad", "zarr"] {
+    let exts: &[&str] = if cfg!(feature = "zarr") {
+        &["h5ad", "zarr"]
+    } else {
+        &["h5ad"]
+    };
+    for ext in exts {
         let out = dir.path().join(format!("out.{ext}"));
         convert(&src, &out, &[]);
         let mut r = scx_core::open(out.to_str().unwrap(), &scx_core::OpenOptions::new(100))
