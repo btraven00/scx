@@ -893,10 +893,10 @@ async fn typed_uns_arrays_round_trip_in_every_format() {
     }
 }
 
-/// X streamed in chunks that straddle zarr chunk boundaries and fill more
-/// than one buffered store (8 zarr chunks) reads back exactly.
+/// X streamed in chunks that straddle zarr chunk and shard boundaries, one of
+/// them longer than a shard, reads back exactly.
 #[tokio::test]
-async fn writer_x_across_buffered_chunk_stores() {
+async fn writer_x_across_shards() {
     use crate::dtype::{DataType, TypedVec};
     use crate::ir::{ObsTable, SparseMatrixCSR};
     let (n_vars, row_nnz) = (6_000_000usize, [5_000_001usize, 4_000_003, 7]);
@@ -942,6 +942,85 @@ async fn writer_x_across_buffered_chunk_stores() {
         r += 1;
     }
     assert_eq!(r, 3);
+}
+
+/// Lengths around the chunk and shard boundaries: X reads back exactly, in as
+/// many files as shards, and a matrix short of a shard gets one no larger than
+/// its chunks need. zstd is inside the shard: outside, a reader would have to
+/// decompress a whole shard for every chunk.
+#[tokio::test]
+async fn writer_shards_x() {
+    use super::writer::{SHARD_ELEMS, SUBCHUNK_ELEMS};
+    use crate::dtype::{DataType, TypedVec};
+    use crate::ir::SparseMatrixCSR;
+    let (chunk, shard) = (SUBCHUNK_ELEMS, SHARD_ELEMS);
+    // (values, shard size, files)
+    let cases = [
+        (0, chunk, 0),
+        (1000, chunk, 1),
+        (chunk + 1, 2 * chunk, 1),
+        (shard, shard, 1),
+        (shard + 1, shard, 2),
+        (2 * shard + chunk + 5, shard, 3),
+    ];
+    for (nnz, want_shard, want_files) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        let n = nnz as usize;
+        let data = TypedVec::F32((0..n).map(|k| (k % 1000) as f32 + 1.0).collect());
+        let indices: Vec<u32> = (0..nnz as u32).collect();
+        let write = |name: &str| {
+            let out = dir.path().join(name);
+            let mut w = ZarrAdWriter::create(&out, 1, n.max(1), DataType::F32).unwrap();
+            let chunk = MatrixChunk {
+                row_offset: 0,
+                nrows: 1,
+                data: SparseMatrixCSR {
+                    shape: (1, n.max(1)),
+                    indptr: vec![0, nnz],
+                    indices: indices.clone(),
+                    data: data.clone(),
+                },
+            };
+            futures::executor::block_on(async {
+                w.write_x_chunk(&chunk).await.unwrap();
+                w.finalize().await.unwrap();
+            });
+            out
+        };
+        let out = write("a.zarr");
+        let again = write("b.zarr");
+        for name in ["data", "indices"] {
+            let arr = out.join("X").join(name);
+            let meta: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(arr.join("zarr.json")).unwrap()).unwrap();
+            assert_eq!(meta["shape"], serde_json::json!([nnz]));
+            assert_eq!(
+                meta["chunk_grid"]["configuration"]["chunk_shape"],
+                serde_json::json!([want_shard]),
+                "{name}, {nnz} values"
+            );
+            let codecs = meta["codecs"].as_array().unwrap();
+            assert_eq!(codecs.len(), 1, "{codecs:?}");
+            assert_eq!(codecs[0]["name"], "sharding_indexed");
+            let conf = &codecs[0]["configuration"];
+            assert_eq!(conf["chunk_shape"], serde_json::json!([chunk]));
+            assert_eq!(conf["codecs"][1]["name"], "zstd");
+
+            let files = std::fs::read_dir(arr.join("c")).map_or(0, |d| d.count());
+            assert_eq!(files, want_files, "{name}, {nnz} values");
+            for i in 0..files {
+                let f = format!("X/{name}/c/{i}");
+                assert!(
+                    std::fs::read(out.join(&f)).unwrap() == std::fs::read(again.join(&f)).unwrap(),
+                    "two writes of {f} differ, {nnz} values"
+                );
+            }
+        }
+        let mut rd = ZarrAdReader::open(&out, 1).unwrap();
+        let c = rd.x_stream().next().await.unwrap().unwrap();
+        assert_eq!(c.data.indices, indices, "{nnz} values");
+        assert_eq!(c.data.data, data, "{nnz} values");
+    }
 }
 
 /// Regression (#161): typed category levels are written back as their type.
