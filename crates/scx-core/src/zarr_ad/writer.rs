@@ -111,7 +111,7 @@ fn create_array(
     Ok(arr)
 }
 
-/// A whole 1-D array in one go, chunked at most `CHUNK_ELEMS`.
+/// A whole 1-D array in one go: one chunk, or one shard of `CHUNK_ELEMS` chunks.
 fn write_1d<T: Element>(
     store: &Store,
     path: &str,
@@ -121,14 +121,20 @@ fn write_1d<T: Element>(
     attrs: Map<String, Value>,
 ) -> Result<()> {
     let n = values.len() as u64;
+    let (chunk, subchunk) = if n > CHUNK_ELEMS {
+        let shard = n.div_ceil(CHUNK_ELEMS) * CHUNK_ELEMS;
+        (shard, Some(vec![CHUNK_ELEMS]))
+    } else {
+        (n.max(1), None)
+    };
     let arr = create_array(
         store,
         path,
         data_type,
         fill,
         vec![n],
-        vec![n.clamp(1, CHUNK_ELEMS)],
-        None,
+        vec![chunk],
+        subchunk,
         attrs,
     )?;
     if n > 0 {
