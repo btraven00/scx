@@ -1057,6 +1057,46 @@ async fn writer_shards_x() {
     }
 }
 
+/// The root `zarr.json` holds every node's metadata as stored, and two writes
+/// give the same bytes.
+#[tokio::test]
+async fn writer_consolidates_metadata() {
+    use serde_json::Value;
+    fn nodes(dir: &Path, rel: &str, out: &mut Vec<String>) {
+        for e in std::fs::read_dir(dir).unwrap() {
+            let e = e.unwrap();
+            if e.path().join("zarr.json").is_file() {
+                let rel = format!("{rel}{}", e.file_name().to_str().unwrap());
+                nodes(&e.path(), &format!("{rel}/"), out);
+                out.push(rel);
+            }
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let write = |name: &str| {
+        let out = dir.path().join(name);
+        let src = fixture("varied.h5ad");
+        futures::executor::block_on(write_from_h5ad(&src, &out, crate::dtype::DataType::F32));
+        out
+    };
+    let out = write("a.zarr");
+    let root = std::fs::read(out.join("zarr.json")).unwrap();
+    assert!(root == std::fs::read(write("b.zarr").join("zarr.json")).unwrap());
+    let root: Value = serde_json::from_slice(&root).unwrap();
+    let cons = &root["consolidated_metadata"];
+    assert_eq!(cons["kind"], "inline");
+    assert_eq!(cons["must_understand"], false);
+    let mut want = Vec::new();
+    nodes(&out, "", &mut want);
+    assert!(want.contains(&"X/indices".to_string()));
+    assert_eq!(cons["metadata"].as_object().unwrap().len(), want.len());
+    for n in want {
+        let f = std::fs::read(out.join(&n).join("zarr.json")).unwrap();
+        let stored: Value = serde_json::from_slice(&f).unwrap();
+        assert_eq!(cons["metadata"][&n], stored, "{n}");
+    }
+}
+
 /// obs, var and indptr arrays longer than a chunk are one sharded file.
 #[tokio::test]
 async fn writer_shards_long_columns() {

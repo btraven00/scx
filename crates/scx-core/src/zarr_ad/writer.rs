@@ -10,7 +10,8 @@
 //! once at the end.
 //!
 //! Call order is the one every [`DatasetWriter`] has: metadata in any order,
-//! then `write_x_chunk` in row order, then `finalize`.
+//! then `write_x_chunk` in row order, then `finalize`, which consolidates the
+//! metadata.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -26,6 +27,9 @@ use zarrs::array::{
 };
 use zarrs::filesystem::FilesystemStore;
 use zarrs::group::GroupBuilder;
+use zarrs::metadata::v3::AdditionalFieldV3;
+use zarrs::node::Node;
+use zarrs::storage::{ReadableStorageTraits, StoreKey};
 
 use crate::h5ad::writer::cast;
 use crate::{
@@ -82,6 +86,36 @@ fn create_group(store: &Store, path: &str, attrs: Map<String, Value>) -> Result<
         .map_err(|e| zerr(path, e))?
         .store_metadata()
         .map_err(|e| zerr(path, e))
+}
+
+/// Copy every node's metadata into the root `zarr.json`, as anndata does, so a
+/// reader opens the store with one request. Nothing may be written after it.
+fn consolidate_metadata(store: &Store) -> Result<()> {
+    let nodes = Node::open(store, "/")
+        .map_err(|e| zerr("/", e))?
+        .consolidate_metadata()
+        .unwrap_or_default();
+    // From a HashMap: sorted, so that two writes give the same bytes.
+    let mut paths: Vec<String> = nodes.into_keys().collect();
+    paths.sort();
+    let mut metadata = Map::new();
+    for path in paths {
+        // As stored: zarrs' own copy abbreviates codecs to bare names, which
+        // not every reader takes.
+        let key = StoreKey::new(format!("{path}/zarr.json")).map_err(|e| zerr(&path, e))?;
+        let bytes = store.get(&key).map_err(|e| zerr(&path, e))?;
+        let bytes = bytes.ok_or_else(|| zerr(&path, "no zarr.json"))?;
+        let meta: Value = serde_json::from_slice(&bytes).map_err(|e| zerr(&path, e))?;
+        metadata.insert(path, meta);
+    }
+    let field = AdditionalFieldV3::new(json!({"kind": "inline", "metadata": metadata}), false);
+    GroupBuilder::new()
+        .attributes(encoding("anndata", "0.1.0"))
+        .additional_fields([("consolidated_metadata".to_string(), field)].into())
+        .build(store.clone(), "/")
+        .map_err(|e| zerr("/", e))?
+        .store_metadata()
+        .map_err(|e| zerr("/", e))
 }
 
 /// A regular-chunked, zstd-compressed array; metadata stored. With `subchunk`,
@@ -903,6 +937,7 @@ impl DatasetWriter for ZarrAdWriter {
             )));
         }
         let nnz = x.end(&self.store)?;
+        consolidate_metadata(&self.store)?;
         tracing::info!(
             n_obs = self.n_obs,
             n_vars = self.n_vars,
