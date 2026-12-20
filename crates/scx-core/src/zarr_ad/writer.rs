@@ -3,10 +3,11 @@
 //! writes it to HDF5 (same encodings, same dataframe/categorical/nullable
 //! rules; the two writers differ only in the container).
 //!
-//! Zarr v3 only. Arrays are zstd-compressed, regular-chunked, unsharded;
-//! anndata >= 0.13 shards by default, but reads unsharded stores the same.
-//! X, layers and obsp stream: `data`/`indices` grow by `set_shape` per chunk
-//! and their metadata is stored once at the end.
+//! Zarr v3 only. Arrays are zstd-compressed and regular-chunked. X, layers and
+//! obsp stream: `data`/`indices` are sharded as anndata >= 0.13 does (zstd
+//! inside `sharding_indexed`), but with fixed sizes, as the length isn't known
+//! up front. They grow by `set_shape` per shard and their metadata is stored
+//! once at the end.
 //!
 //! Call order is the one every [`DatasetWriter`] has: metadata in any order,
 //! then `write_x_chunk` in row order, then `finalize`.
@@ -17,9 +18,11 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use serde_json::{json, Map, Value};
+use zarrs::array::codec::array_to_bytes::sharding::{ShardingCodecOptions, SubchunkWriteOrder};
 use zarrs::array::codec::ZstdCodec;
 use zarrs::array::{
-    data_type as zdt, Array, ArrayBuilder, DataType as ZDataType, Element, FillValue,
+    data_type as zdt, Array, ArrayBuilder, CodecSpecificOptions, DataType as ZDataType, Element,
+    FillValue,
 };
 use zarrs::filesystem::FilesystemStore;
 use zarrs::group::GroupBuilder;
@@ -39,10 +42,14 @@ use crate::{
 type Store = Arc<FilesystemStore>;
 type ZArray = Array<FilesystemStore>;
 
-/// Elements per chunk of the growable `data`/`indices` arrays (4 MiB of f32).
-// TODO: unsharded; one file per chunk. Add the sharding codec when a store
-// has to live on object storage, where file count matters.
+/// Elements per chunk of the arrays written in one go (4 MiB of f32).
 const CHUNK_ELEMS: u64 = 1 << 20;
+/// Elements per chunk inside a shard of the growable `data`/`indices` arrays
+/// (1 MiB of f32).
+pub(super) const SUBCHUNK_ELEMS: u64 = 1 << 18;
+/// Elements per shard, i.e. per file, of the growable arrays (256 MiB of f32).
+/// The writer buffers one shard per array. Small in tests, to cross shards.
+pub(super) const SHARD_ELEMS: u64 = SUBCHUNK_ELEMS * if cfg!(test) { 4 } else { 256 };
 /// zstd level 0 is the library default (3), which is what anndata writes.
 const ZSTD_LEVEL: i32 = 0;
 
@@ -77,7 +84,9 @@ fn create_group(store: &Store, path: &str, attrs: Map<String, Value>) -> Result<
         .map_err(|e| zerr(path, e))
 }
 
-/// A regular-chunked, zstd-compressed array; metadata stored.
+/// A regular-chunked, zstd-compressed array; metadata stored. With `subchunk`,
+/// `chunk` is a shard of chunks of that shape, each compressed on its own.
+#[allow(clippy::too_many_arguments)]
 fn create_array(
     store: &Store,
     path: &str,
@@ -85,10 +94,16 @@ fn create_array(
     fill: FillValue,
     shape: Vec<u64>,
     chunk: Vec<u64>,
+    subchunk: Option<Vec<u64>>,
     attrs: Map<String, Value>,
 ) -> Result<ZArray> {
+    // zarrs writes a shard's chunks in the order they finish compressing by
+    // default, so two writes of the same data would differ.
+    let sharding = ShardingCodecOptions::default().with_subchunk_write_order(SubchunkWriteOrder::C);
     let arr = ArrayBuilder::new(shape, chunk, data_type, fill)
+        .subchunk_shape(subchunk)
         .bytes_to_bytes_codecs(vec![Arc::new(ZstdCodec::new(ZSTD_LEVEL, false))])
+        .codec_specific_options(CodecSpecificOptions::default().with_option(sharding))
         .attributes(attrs)
         .build(store.clone(), &zpath(path))
         .map_err(|e| zerr(path, e))?;
@@ -113,6 +128,7 @@ fn write_1d<T: Element>(
         fill,
         vec![n],
         vec![n.clamp(1, CHUNK_ELEMS)],
+        None,
         attrs,
     )?;
     if n > 0 {
@@ -160,6 +176,7 @@ fn write_nd<T: Element>(
         fill,
         shape.to_vec(),
         chunk,
+        None,
         array_enc(),
     )?;
     if !values.is_empty() {
@@ -210,7 +227,7 @@ fn write_scalar<T: Element>(
     value: T,
     attrs: Map<String, Value>,
 ) -> Result<()> {
-    let arr = create_array(store, path, data_type, fill, vec![], vec![], attrs)?;
+    let arr = create_array(store, path, data_type, fill, vec![], vec![], None, attrs)?;
     arr.store_chunk(&[], &[value][..])
         .map_err(|e| zerr(path, e))
 }
@@ -250,6 +267,7 @@ fn write_2d_f64(store: &Store, path: &str, mat: &DenseMatrix) -> Result<()> {
         FillValue::from(0f64),
         vec![r, c],
         vec![rows_per_chunk, c.max(1)],
+        None,
         array_enc(),
     )?;
     if r > 0 && c > 0 {
@@ -524,10 +542,9 @@ fn write_json(store: &Store, path: &str, value: &Value) -> Result<()> {
 
 /// A 1-D array appended to chunk by chunk; its metadata is stored on `finish`.
 ///
-/// Appends are buffered and stored as whole chunks, `FLUSH_CHUNKS` at a time:
-/// storing at an unaligned offset made zarrs read, decompress, merge and
-/// recompress the partial chunk on every append, which made X 3-6x slower
-/// to write than to h5ad, and one chunk at a time compresses on one core.
+/// Appends are buffered and stored as whole shards: storing part of one makes
+/// zarrs read, decompress, merge and recompress it on every append. A whole
+/// shard also compresses on all cores, a chunk each.
 struct Growable {
     arr: ZArray,
     /// Elements stored so far.
@@ -537,21 +554,30 @@ struct Growable {
     elem_size: usize,
 }
 
-/// Whole chunks buffered before a store (32 MiB of f32 per array).
-const FLUSH_CHUNKS: usize = 8;
+/// An empty sharded 1-D array with shards of `shard` elements.
+fn create_growable_array(
+    store: &Store,
+    path: &str,
+    data_type: ZDataType,
+    fill: FillValue,
+    shard: u64,
+) -> Result<ZArray> {
+    create_array(
+        store,
+        path,
+        data_type,
+        fill,
+        vec![0],
+        vec![shard],
+        Some(vec![SUBCHUNK_ELEMS]),
+        array_enc(),
+    )
+}
 
 impl Growable {
     fn create(store: &Store, path: &str, data_type: ZDataType, fill: FillValue) -> Result<Self> {
         let elem_size = data_type.fixed_size().unwrap_or(1);
-        let arr = create_array(
-            store,
-            path,
-            data_type,
-            fill,
-            vec![0],
-            vec![CHUNK_ELEMS],
-            array_enc(),
-        )?;
+        let arr = create_growable_array(store, path, data_type, fill, SHARD_ELEMS)?;
         Ok(Self {
             arr,
             len: 0,
@@ -569,34 +595,52 @@ impl Growable {
                 self.buf.extend(bytemuck::bytes_of(x).iter().rev().copied());
             }
         }
-        let chunk = CHUNK_ELEMS as usize * self.elem_size;
-        if self.buf.len() >= FLUSH_CHUNKS * chunk {
-            self.store(self.buf.len() / chunk * chunk)?;
+        while self.buf.len() >= SHARD_ELEMS as usize * self.elem_size {
+            self.store_shard(SHARD_ELEMS, SHARD_ELEMS)?;
         }
         Ok(())
     }
 
-    /// Store the first `nbytes` of the buffer.
-    fn store(&mut self, nbytes: usize) -> Result<()> {
-        if nbytes == 0 {
-            return Ok(());
-        }
+    /// Store the first `shard` elements of the buffer as the next shard; `n`
+    /// of them are the array's, the rest padding.
+    ///
+    /// zarrs borrows the buffer, which is kept: macOS caches freed blocks of
+    /// this size, so a new one per shard grows the footprint by gigabytes.
+    fn store_shard(&mut self, shard: u64, n: u64) -> Result<()> {
         let path = self.arr.path().as_str().to_string();
-        let end = self.len + (nbytes / self.elem_size) as u64;
-        self.arr.set_shape(vec![end]).map_err(|e| zerr(&path, e))?;
-        let bytes: Vec<u8> = self.buf.drain(..nbytes).collect();
+        let index = self.len / SHARD_ELEMS;
+        let nbytes = shard as usize * self.elem_size;
+        self.len += n;
         self.arr
-            .store_array_subset(
-                &vec![self.len..end],
-                zarrs::array::ArrayBytes::new_flen(bytes),
-            )
+            .set_shape(vec![self.len])
             .map_err(|e| zerr(&path, e))?;
-        self.len = end;
+        let bytes = zarrs::array::ArrayBytes::new_flen(&self.buf[..nbytes]);
+        self.arr
+            .store_chunk(&[index], bytes)
+            .map_err(|e| zerr(&path, e))?;
+        self.buf.drain(..nbytes);
         Ok(())
     }
 
     fn finish(mut self) -> Result<()> {
-        self.store(self.buf.len())?;
+        let n = (self.buf.len() / self.elem_size) as u64;
+        let mut shard = SHARD_ELEMS;
+        if self.len == 0 {
+            // Everything fits one shard: no larger than the data needs.
+            shard = n.div_ceil(SUBCHUNK_ELEMS).max(1) * SUBCHUNK_ELEMS;
+            self.arr = create_growable_array(
+                &self.arr.storage(),
+                self.arr.path().as_str(),
+                self.arr.data_type().clone(),
+                self.arr.fill_value().clone(),
+                shard,
+            )?;
+        }
+        if n > 0 {
+            // Pad with the fill value (0): chunks of only padding aren't stored.
+            self.buf.resize(shard as usize * self.elem_size, 0);
+            self.store_shard(shard, n)?;
+        }
         self.arr
             .store_metadata()
             .map_err(|e| zerr(self.arr.path().as_str(), e))
