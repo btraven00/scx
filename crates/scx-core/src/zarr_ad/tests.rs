@@ -1057,6 +1057,48 @@ async fn writer_shards_x() {
     }
 }
 
+/// obs, var and indptr arrays longer than a chunk are one sharded file.
+#[tokio::test]
+async fn writer_shards_long_columns() {
+    use crate::dtype::DataType;
+    use crate::ir::{Column, ObsTable, SparseMatrixCSR};
+    let n = (1 << 20) + 3;
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("long.zarr");
+    let obs = ObsTable {
+        index: (0..n).map(|i| format!("c{i}")).collect(),
+        columns: vec![Column::new("k", ColumnData::Int((0..n as i32).collect()))],
+    };
+    let mut w = ZarrAdWriter::create(&out, n, 1, DataType::F32).unwrap();
+    w.write_obs(&obs).await.unwrap();
+    w.write_x_chunk(&MatrixChunk {
+        row_offset: 0,
+        nrows: n,
+        data: SparseMatrixCSR {
+            shape: (n, 1),
+            indptr: (0..=n as u64).map(|i| i.min(1)).collect(),
+            indices: vec![0],
+            data: crate::dtype::TypedVec::F32(vec![1.0]),
+        },
+    })
+    .await
+    .unwrap();
+    w.finalize().await.unwrap();
+    for name in ["obs/_index", "obs/k", "X/indptr"] {
+        let arr = out.join(name);
+        let meta = std::fs::read_to_string(arr.join("zarr.json")).unwrap();
+        assert!(meta.contains("sharding_indexed"), "{name}: {meta}");
+        assert_eq!(std::fs::read_dir(arr.join("c")).unwrap().count(), 1);
+    }
+    let mut rd = ZarrAdReader::open(&out, n).unwrap();
+    let got = rd.obs().await.unwrap();
+    assert!(got.index == obs.index);
+    assert!(
+        matches!(&got.columns[0].data, ColumnData::Int(v) if v.iter().copied().eq(0..n as i32))
+    );
+    assert_eq!(rd.x_stream().next().await.unwrap().unwrap().nrows, n);
+}
+
 /// Regression (#161): typed category levels are written back as their type.
 #[tokio::test]
 async fn typed_category_levels_roundtrip() {
