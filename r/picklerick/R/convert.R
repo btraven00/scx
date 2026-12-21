@@ -24,7 +24,8 @@
 #'   the values they may take, e.g. `list(cell_type = c("B", "T"), donor =
 #'   "d1")`. A cell is kept when every column holds one of its values.
 #'   Values are compared as text (`TRUE`/`FALSE` match Python's
-#'   `True`/`False`); `NA` never matches. X, layers, raw counts, `obs` and
+#'   `True`/`False`); `NA` never matches, and a column given only `NA` is
+#'   an error. X, layers, raw counts, `obs` and
 #'   `obsm` keep the matching cells, and `obsp` graphs those cells on both
 #'   axes; genes and `uns` are unchanged. The matrix still streams: h5ad,
 #'   Zarr, dgCMatrix H5Seurat and 10x HDF5 inputs read only the matching
@@ -88,8 +89,14 @@ convert <- function(input, output,
     v <- v[!is.na(v)]
     if (is.logical(v)) ifelse(v, "True", "False") else as.character(v)
   })
+  # Dropping such a column would keep every cell, not none.
+  empty <- names(values)[lengths(values) == 0L]
+  if (length(empty)) {
+    stop("`where` gives no non-NA value for ", paste(empty, collapse = ", "),
+         "; NA never matches", call. = FALSE)
+  }
   list(cols = rep(names(values), lengths(values)),
-       values = unname(unlist(values)) %||% character())
+       values = as.character(unlist(values, use.names = FALSE)))
 }
 
 .convert_via_cli <- function(input, output, chunk_size, dtype, assay, layer,
