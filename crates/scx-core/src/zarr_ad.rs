@@ -1177,7 +1177,7 @@ fn transpose(m: DenseMatrix) -> DenseMatrix {
 }
 
 mod writer;
-pub use writer::ZarrAdWriter;
+pub use writer::{ZarrAdWriter, DEFAULT_SHARD_BYTES};
 
 #[cfg(test)]
 mod tests;

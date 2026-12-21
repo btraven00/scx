@@ -250,6 +250,13 @@ enum Cli {
         #[arg(long, num_args = 0..=1, default_missing_value = "6")]
         compress: Option<u8>,
 
+        /// Uncompressed size in MiB of each shard (file) of a matrix's values
+        /// and of its column indices, `.zarr` output only [default: 256]. The
+        /// writer holds one shard of each in memory, so smaller shards lower
+        /// peak memory and write more files.
+        #[arg(long, value_name = "MIB", value_parser = clap::value_parser!(u64).range(1..=65536))]
+        shard_size: Option<u64>,
+
         /// Write X gene-major (each gene's cells contiguous, stored as
         /// anndata `csc_matrix`; `.h5ad` output only), for per-gene
         /// consumers. X is read once to count, then once per block of genes
@@ -1010,6 +1017,7 @@ async fn run() -> anyhow::Result<()> {
             compress,
             gene_major,
             transpose_mem,
+            shard_size,
             only,
             exclude,
             where_,
@@ -1162,6 +1170,7 @@ async fn run() -> anyhow::Result<()> {
                 compress,
                 gene_major,
                 transpose_mem,
+                shard_size,
                 &filter,
                 &filters,
             )
@@ -1410,6 +1419,8 @@ async fn convert_with_reader(
     compress: Option<u8>,
     gene_major: bool,
     transpose_mem: usize,
+    // MiB per shard of `.zarr` output; `None` is the writer's default.
+    shard_size: Option<u64>,
     filter: &SlotFilter,
     filters: &[(String, Vec<String>)],
 ) -> anyhow::Result<(usize, usize, Option<String>)> {
@@ -1421,6 +1432,9 @@ async fn convert_with_reader(
     let out_ext = output.extension().and_then(|e| e.to_str());
     if gene_major && matches!(out_ext, Some("h5seurat" | "zarr" | "bpcells")) {
         anyhow::bail!("--gene-major only applies to .h5ad output");
+    }
+    if shard_size.is_some() && out_ext != Some("zarr") {
+        anyhow::bail!("--shard-size only applies to .zarr output");
     }
     // Gene-major (CSC) X: into h5ad it stays gene-major, copied by gene with
     // bounded memory. Every other output takes X by cell: it is transposed
@@ -1550,12 +1564,14 @@ async fn convert_with_reader(
     } else if out_ext == Some("zarr") {
         #[cfg(feature = "zarr")]
         {
-            Box::new(scx_core::zarr_ad::ZarrAdWriter::create_at(
+            use scx_core::zarr_ad::{ZarrAdWriter, DEFAULT_SHARD_BYTES};
+            Box::new(ZarrAdWriter::create_with_shard_size(
                 output,
                 n_obs,
                 n_vars,
                 out_dtype,
                 effective_x_slot,
+                shard_size.map_or(DEFAULT_SHARD_BYTES, |mib| mib << 20),
             )?)
         }
         #[cfg(not(feature = "zarr"))]
