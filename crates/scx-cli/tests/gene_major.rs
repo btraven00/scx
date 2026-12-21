@@ -230,6 +230,27 @@ fn gene_major_into_a_layer() {
 
 /// Bad gene-major arguments are refused before anything is read: a
 /// non-positive `--transpose-mem`, and a format that can't store X by gene.
+/// `--feature-major` is `--gene-major` under another name: same bytes out.
+#[test]
+fn feature_major_is_an_alias_of_gene_major() {
+    let tmp = tempfile::tempdir().unwrap();
+    let src = fixture("tiny.h5ad");
+    let x = |name: &str, flag: &str| {
+        let out = tmp.path().join(name);
+        let run = scx(&["convert", s(&src), s(&out), flag]);
+        assert!(run.status.success(), "{flag}");
+        let mut r = H5AdReader::open(&out, 3).unwrap();
+        assert!(!r.x_col_ptr().is_empty(), "{flag}: X is not gene-major");
+        let (n_obs, n_vars) = r.shape();
+        dense(
+            r.x_stream_cols(std::iter::once(0..n_vars).collect()),
+            n_vars,
+            n_obs,
+        )
+    };
+    assert_eq!(x("a.h5ad", "--gene-major"), x("b.h5ad", "--feature-major"));
+}
+
 #[test]
 fn gene_major_arguments_are_checked() {
     let tmp = tempfile::tempdir().unwrap();

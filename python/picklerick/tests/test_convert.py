@@ -128,6 +128,11 @@ def test_gene_major_writes_x_by_gene(norman, norman_path, tmp_path) -> None:
     np.testing.assert_array_equal(np.hstack(blocks), dense(norman.X))
 
 
+def test_feature_major_is_another_name_for_gene_major(norman_path, tmp_path) -> None:
+    out = pk.convert(norman_path, tmp_path / "by_feature.h5ad", feature_major=True)
+    assert pk.inspect(out)["x_axis"] == "var"
+
+
 def test_gene_major_needs_h5ad_output_and_a_positive_budget(norman_path, tmp_path) -> None:
     with pytest.raises(Exception, match="gene_major only applies to .h5ad"):
         pk.convert(norman_path, tmp_path / "x.h5seurat", gene_major=True)
