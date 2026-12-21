@@ -1,7 +1,8 @@
 //! Streaming concatenation along the obs (cell) axis: many datasets → one h5ad.
+//! For the time being, we only consider h5ad as output; it could be decoupled.
 //!
 //! Mirrors `anndata.concat()` vocabulary and defaults (`join`, `label`, `keys`,
-//! `index_unique`, `merge`) so users familiar with AnnData get no surprises.
+//! `index_unique`, `merge`) so users familiar with AnnData get intuitive use.
 //!
 //! Bounded memory: the count matrix and every layer are streamed chunk-by-chunk
 //! straight into the writer.  obs/var/obsm are materialised, as everywhere else
@@ -13,6 +14,7 @@ use std::str::FromStr;
 
 use futures::StreamExt;
 
+use crate::categorical::CatError;
 use crate::dtype::{DataType, TypedVec};
 use crate::error::{Result, ScxError};
 use crate::h5ad::H5AdWriter;
@@ -498,7 +500,8 @@ fn build_obs(
             .iter()
             .map(|t| t.columns.iter().find(|c| c.name == name))
             .collect();
-        let (data, missing) = concat_column(&cols, lens);
+        let (data, missing) = concat_column(&cols, lens)
+            .map_err(|e| ScxError::InvalidFormat(format!("obs column '{name}': {e}")))?;
         columns.push(Column::with_missing(name, data, missing));
     }
 
@@ -553,21 +556,28 @@ fn kind_of(c: &ColumnData) -> Kind {
 /// missing, as are values already NA in their input. Mixed dtypes promote:
 /// int32+int64→int64, int+float→float, string+categorical→categorical,
 /// anything else→string (pandas' object fallback).
-fn concat_column(cols: &[Option<&Column>], lens: &[usize]) -> (ColumnData, Vec<bool>) {
+fn concat_column(
+    cols: &[Option<&Column>],
+    lens: &[usize],
+) -> std::result::Result<(ColumnData, Vec<bool>), CatError> {
     let missing: Vec<bool> = cols
         .iter()
         .zip(lens)
         .flat_map(|(c, &n)| (0..n).map(move |i| c.is_none_or(|c| c.is_na(i))))
         .collect();
     let data: Vec<Option<&ColumnData>> = cols.iter().map(|c| c.map(|c| &c.data)).collect();
-    (concat_data(&data, lens), missing)
+    Ok((concat_data(&data, lens, &missing)?, missing))
 }
 
 /// The data half of `concat_column`; missing values get placeholders.
-fn concat_data(cols: &[Option<&ColumnData>], lens: &[usize]) -> ColumnData {
+fn concat_data(
+    cols: &[Option<&ColumnData>],
+    lens: &[usize],
+    missing: &[bool],
+) -> std::result::Result<ColumnData, CatError> {
     let kinds: Vec<Kind> = cols.iter().flatten().map(|c| kind_of(c)).collect();
     if kinds.is_empty() {
-        return ColumnData::String(vec![String::new(); lens.iter().sum()]);
+        return Ok(ColumnData::String(vec![String::new(); lens.iter().sum()]));
     }
     let target = if kinds.iter().all(|k| *k == kinds[0]) {
         kinds[0]
@@ -593,7 +603,7 @@ fn concat_data(cols: &[Option<&ColumnData>], lens: &[usize]) -> ColumnData {
                     _ => out.extend(std::iter::repeat_n(0, n)),
                 }
             }
-            ColumnData::Int(out)
+            Ok(ColumnData::Int(out))
         }
         Kind::Int64 => {
             let mut out = Vec::new();
@@ -604,7 +614,7 @@ fn concat_data(cols: &[Option<&ColumnData>], lens: &[usize]) -> ColumnData {
                     _ => out.extend(std::iter::repeat_n(0, n)),
                 }
             }
-            ColumnData::Int64(out)
+            Ok(ColumnData::Int64(out))
         }
         Kind::Float => {
             let mut out = Vec::new();
@@ -614,7 +624,7 @@ fn concat_data(cols: &[Option<&ColumnData>], lens: &[usize]) -> ColumnData {
                     None => out.extend(std::iter::repeat_n(f64::NAN, n)),
                 }
             }
-            ColumnData::Float(out)
+            Ok(ColumnData::Float(out))
         }
         Kind::Bool => {
             let mut out = Vec::new();
@@ -624,7 +634,7 @@ fn concat_data(cols: &[Option<&ColumnData>], lens: &[usize]) -> ColumnData {
                     _ => out.extend(std::iter::repeat_n(false, n)),
                 }
             }
-            ColumnData::Bool(out)
+            Ok(ColumnData::Bool(out))
         }
         Kind::Str => {
             let mut out = Vec::new();
@@ -634,60 +644,67 @@ fn concat_data(cols: &[Option<&ColumnData>], lens: &[usize]) -> ColumnData {
                     None => out.extend(std::iter::repeat_n(String::new(), n)),
                 }
             }
-            ColumnData::String(out)
+            Ok(ColumnData::String(out))
         }
-        Kind::Cat => {
-            // Order survives only when every input is ordered over the same
-            // levels, as in pandas.
-            let first_levels = match cols.iter().flatten().next() {
-                Some(ColumnData::Categorical { levels, .. }) => Some(levels),
-                _ => None,
-            };
-            let ordered = cols.iter().flatten().all(|c| {
-                matches!(c, ColumnData::Categorical { levels, ordered: true, .. }
-                    if Some(levels) == first_levels)
-            });
-            // Typed levels survive only when every input is a categorical
-            // with the same level type; anything else mixes in strings.
-            let mut types = cols.iter().flatten().map(|c| match c {
-                ColumnData::Categorical { level_type, .. } => *level_type,
-                _ => crate::ir::LevelType::Str,
-            });
-            let first = types.next().unwrap_or_default();
-            let level_type = if types.all(|t| t == first) {
-                first
-            } else {
-                crate::ir::LevelType::Str
-            };
-            let mut b = CatBuilder::default();
-            for (c, &n) in cols.iter().zip(lens) {
-                match c {
-                    Some(ColumnData::Categorical { codes, levels, .. }) => {
-                        let remap: Vec<u32> = levels.iter().map(|l| b.level(l)).collect();
-                        // A masked code is a placeholder; any in-range value will do.
-                        b.codes.extend(
-                            codes
-                                .iter()
-                                .map(|&c| remap.get(c as usize).copied().unwrap_or(0)),
-                        );
-                    }
-                    Some(other) => {
-                        for s in col_str(other) {
-                            let code = b.level(&s);
-                            b.codes.push(code);
-                        }
-                    }
-                    None => b.codes.extend(std::iter::repeat_n(0, n)),
+        Kind::Cat => concat_cat(cols, lens, missing),
+    }
+}
+
+/// The categorical branch of `concat_data`.
+fn concat_cat(
+    cols: &[Option<&ColumnData>],
+    lens: &[usize],
+    _missing: &[bool],
+) -> std::result::Result<ColumnData, CatError> {
+    // Order survives only when every input is ordered over the same
+    // levels, as in pandas.
+    let first_levels = match cols.iter().flatten().next() {
+        Some(ColumnData::Categorical { levels, .. }) => Some(levels),
+        _ => None,
+    };
+    let ordered = cols.iter().flatten().all(|c| {
+        matches!(c, ColumnData::Categorical { levels, ordered: true, .. }
+            if Some(levels) == first_levels)
+    });
+    // Typed levels survive only when every input is a categorical
+    // with the same level type; anything else mixes in strings.
+    let mut types = cols.iter().flatten().map(|c| match c {
+        ColumnData::Categorical { level_type, .. } => *level_type,
+        _ => crate::ir::LevelType::Str,
+    });
+    let first = types.next().unwrap_or_default();
+    let level_type = if types.all(|t| t == first) {
+        first
+    } else {
+        crate::ir::LevelType::Str
+    };
+    let mut b = CatBuilder::default();
+    for (c, &n) in cols.iter().zip(lens) {
+        match c {
+            Some(ColumnData::Categorical { codes, levels, .. }) => {
+                let remap: Vec<u32> = levels.iter().map(|l| b.level(l)).collect();
+                // A masked code is a placeholder; any in-range value will do.
+                b.codes.extend(
+                    codes
+                        .iter()
+                        .map(|&c| remap.get(c as usize).copied().unwrap_or(0)),
+                );
+            }
+            Some(other) => {
+                for s in col_str(other) {
+                    let code = b.level(&s);
+                    b.codes.push(code);
                 }
             }
-            ColumnData::Categorical {
-                codes: b.codes,
-                levels: b.levels,
-                ordered,
-                level_type,
-            }
+            None => b.codes.extend(std::iter::repeat_n(0, n)),
         }
     }
+    Ok(ColumnData::Categorical {
+        codes: b.codes,
+        levels: b.levels,
+        ordered,
+        level_type,
+    })
 }
 
 #[derive(Default)]
@@ -960,7 +977,7 @@ mod tests {
         // int + float -> float; the input without the column is missing
         let a = Column::new("c", ColumnData::Int(vec![1, 2]));
         let b = Column::new("c", ColumnData::Float(vec![3.5]));
-        let (data, missing) = concat_column(&[Some(&a), Some(&b), None], &[2, 1, 2]);
+        let (data, missing) = concat_column(&[Some(&a), Some(&b), None], &[2, 1, 2]).unwrap();
         assert_eq!(missing, [false, false, false, true, true]);
         match data {
             ColumnData::Float(v) => assert_eq!(v[..3], [1.0, 2.0, 3.5]),
@@ -979,12 +996,46 @@ mod tests {
             [false, true],
         );
         let b = Column::new("c", ColumnData::String(sv(&["y", "z"])));
-        let (data, missing) = concat_column(&[Some(&a), Some(&b), None], &[2, 2, 1]);
+        let (data, missing) = concat_column(&[Some(&a), Some(&b), None], &[2, 2, 1]).unwrap();
         assert_eq!(missing, [false, true, false, false, true]);
         match data {
             ColumnData::Categorical { codes, levels, .. } => {
                 assert_eq!(levels, sv(&["x", "y", "z"]), "no spurious \"NA\" level");
                 assert_eq!([codes[0], codes[2], codes[3]], [0, 1, 2]);
+            }
+            _ => panic!("expected categorical"),
+        }
+    }
+
+    #[test]
+    fn concat_categorical_out_of_range_code_becomes_first_level() {
+        // b's second row is present (not masked) but code 5 points past its 2 levels.
+        let a = Column::new(
+            "c",
+            ColumnData::Categorical {
+                codes: vec![0, 1],
+                levels: sv(&["x", "y"]),
+                ordered: false,
+                level_type: crate::ir::LevelType::Str,
+            },
+        );
+        let b = Column::new(
+            "c",
+            ColumnData::Categorical {
+                codes: vec![0, 5],
+                levels: sv(&["y", "z"]),
+                ordered: false,
+                level_type: crate::ir::LevelType::Str,
+            },
+        );
+        let (data, missing) = concat_column(&[Some(&a), Some(&b)], &[2, 2]).unwrap();
+
+        assert_eq!(missing, [false, false, false, false]);
+        match data {
+            ColumnData::Categorical { codes, levels, .. } => {
+                assert_eq!(levels, sv(&["x", "y", "z"]));
+                assert_eq!(codes, [0, 1, 1, 0]);
+                assert_eq!(levels[codes[3] as usize], "x");
             }
             _ => panic!("expected categorical"),
         }
