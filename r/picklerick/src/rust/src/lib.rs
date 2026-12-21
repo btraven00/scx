@@ -685,7 +685,7 @@ async fn collect_into_robj(
         obs_cols  = obs_cols_list,
         var_cols  = var_cols_list,
         x_indptr  = u64_to_intsxp(&x_indptr),
-        x_indices = u32_to_intsxp(&x_indices),
+        x_indices = u32_to_intsxp(x_indices),
         x_data    = x_data_robj,
         obsm      = obsm_list,
         varm      = varm_list,
@@ -906,39 +906,54 @@ fn u64_to_intsxp(v: &[u64]) -> Robj {
     out.into_robj()
 }
 
-fn u32_to_intsxp(v: &[u32]) -> Robj {
-    let mut out = Integers::new(v.len());
-    let dest: &mut [Rint] = &mut out;
-    for (d, &s) in dest.iter_mut().zip(v.iter()) {
-        *d = Rint::from(s as i32);
+/// `v` as a new R vector, copied from the tail while the copied part of `v`
+/// is handed back to the allocator block by block. The R vector comes
+/// straight from R's allocator, so it is only resident where it has been
+/// written (`Doubles::new` writes a zero to every element first), and the two
+/// never both hold the whole vector: at atlas scale that is one copy of X at
+/// the peak instead of two. `slice` is the R vector's data, as `rtype`.
+fn drain_into_robj<T: Copy, R>(
+    mut v: Vec<T>,
+    rtype: Rtype,
+    slice: fn(&mut Robj) -> Option<&mut [R]>,
+    f: impl Fn(T) -> R,
+) -> Robj {
+    const BLOCK: usize = 1 << 24;
+    let mut robj = Robj::alloc_vector(extendr_api::rtype_to_sxp(rtype), v.len());
+    let dest = slice(&mut robj).expect("a vector of the type just allocated");
+    while !v.is_empty() {
+        let start = v.len().saturating_sub(BLOCK);
+        for (o, &x) in dest[start..].iter_mut().zip(&v[start..]) {
+            *o = f(x);
+        }
+        v.truncate(start);
+        v.shrink_to(start);
     }
-    out.into_robj()
+    robj
+}
+
+fn ints_to_robj<T: Copy>(v: Vec<T>, f: impl Fn(T) -> i32) -> Robj {
+    drain_into_robj(v, Rtype::Integers, Robj::as_integer_slice_mut, f)
+}
+
+fn reals_to_robj<T: Copy>(v: Vec<T>, f: impl Fn(T) -> f64) -> Robj {
+    drain_into_robj(v, Rtype::Doubles, Robj::as_real_slice_mut, f)
+}
+
+fn u32_to_intsxp(v: Vec<u32>) -> Robj {
+    ints_to_robj(v, |x| x as i32)
 }
 
 /// Convert a TypedVec into the most natural R type.
 /// I32/U32 stay integer (R INTSXP); F32/F64 become numeric (REALSXP, double).
-/// The non-native paths (U32 → i32, F32 → f64) write straight into a freshly
-/// allocated R vector rather than building an intermediate `Vec`.
+/// Every path writes straight into a freshly allocated R vector and frees the
+/// `Vec` as it goes (`drain_into_robj`).
 fn typed_vec_to_robj(v: TypedVec) -> Robj {
     match v {
-        TypedVec::I32(d) => d.into_robj(),
-        TypedVec::U32(d) => {
-            let mut out = Integers::new(d.len());
-            let dest: &mut [Rint] = &mut out;
-            for (o, x) in dest.iter_mut().zip(d.into_iter()) {
-                *o = Rint::from(x as i32);
-            }
-            out.into_robj()
-        }
-        TypedVec::F32(d) => {
-            let mut out = Doubles::new(d.len());
-            let dest: &mut [Rfloat] = &mut out;
-            for (o, x) in dest.iter_mut().zip(d.into_iter()) {
-                *o = Rfloat::from(x as f64);
-            }
-            out.into_robj()
-        }
-        TypedVec::F64(d) => d.into_robj(),
+        TypedVec::I32(d) => ints_to_robj(d, |x| x),
+        TypedVec::U32(d) => u32_to_intsxp(d),
+        TypedVec::F32(d) => reals_to_robj(d, |x| x as f64),
+        TypedVec::F64(d) => reals_to_robj(d, |x| x),
     }
 }
 
@@ -948,7 +963,7 @@ fn csr_to_robj(triplet: (Vec<u64>, Vec<u32>, TypedVec), shape: (usize, usize)) -
         n_rows  = shape.0 as i32,
         n_cols  = shape.1 as i32,
         indptr  = u64_to_intsxp(&indptr),
-        indices = u32_to_intsxp(&indices),
+        indices = u32_to_intsxp(indices),
         data    = typed_vec_to_robj(data)
     ).into_robj()
 }
