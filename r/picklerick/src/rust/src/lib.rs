@@ -622,7 +622,7 @@ fn scx_read_inner(input: &str, chunk_size: i32, read_x: bool, read_uns: bool) ->
 }
 
 async fn collect_into_robj(
-    reader: &mut dyn DatasetReader,
+    reader: &mut (dyn DatasetReader + Send),
     chunk_size: usize,
     read_x: bool,
     read_uns: bool,
@@ -644,7 +644,8 @@ async fn collect_into_robj(
     // Concatenate X chunks into a single CSR triplet — unless caller opted out
     // (lazy mode reads X on the R side via HDF5Array instead).
     let (x_indptr, x_indices, x_data) = if read_x {
-        concat_csr(reader.x_stream(), n_obs).await?
+        // Gene-major (CSC) X is transposed to cells here, as `scx convert` does.
+        concat_csr(scx_core::transpose::x_by_cell(reader, chunk_size), n_obs).await?
     } else {
         (Vec::<u64>::new(), Vec::<u32>::new(), TypedVec::F64(Vec::new()))
     };
