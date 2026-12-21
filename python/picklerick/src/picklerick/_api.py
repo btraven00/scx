@@ -35,6 +35,7 @@ def convert(
     x_slot: str = "X",
     chunk_size: int = 5000,
     gene_major: bool = False,
+    feature_major: bool = False,
     transpose_mem: float = 4.0,
     where: Mapping[str, object] | None = None,
 ) -> Path:
@@ -70,6 +71,8 @@ def convert(
         ``axis="var"`` reads blocks of whole genes; ``.h5ad`` output only.
         The same as ``scx convert --gene-major``. anndata reads it as a
         ``csc_matrix``.
+    feature_major
+        Another name for ``gene_major``.
     transpose_mem
         With ``gene_major``: GB of transposed nonzeros held at a time. Less
         memory means more passes over the input.
@@ -92,6 +95,7 @@ def convert(
     """
     if dtype not in _DTYPES:
         raise ValueError(f"unknown dtype {dtype!r}: use one of {_DTYPES}")
+    gene_major = gene_major or feature_major
     if gene_major and not transpose_mem > 0:
         raise ValueError("transpose_mem must be a positive GB budget")
     out = Path(output).expanduser()
