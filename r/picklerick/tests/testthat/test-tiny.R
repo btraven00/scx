@@ -6,14 +6,6 @@
 # Tests that start with skip("bug: ...") document known bugs; drop the skip
 # when fixing them.
 
-tiny <- function(name) {
-  p <- file.path(SCX_ROOT, "tests", "fixtures", "tiny", name)
-  skip_if_no_fixture(p)
-  p
-}
-
-expected <- function() jsonlite::fromJSON(tiny("expected.json"))
-
 test_that("read_h5ad returns X, names and embeddings of the tiny h5ad", {
   skip_if_not_installed("SingleCellExperiment")
   e <- expected()
