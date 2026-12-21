@@ -75,6 +75,7 @@ ssh host scx convert big.h5ad - --where donor=d1 \
 scx convert pbmc.h5seurat pbmc.h5ad
 scx convert pbmc.zarr pbmc.h5seurat     # AnnData Zarr store (v2 or v3)
 scx convert pbmc.h5ad pbmc.zarr         # AnnData Zarr v3 store
+scx convert pbmc.h5ad pbmc.zarr --shard-size 64   # 64 MiB shards: less memory, more files
 scx convert pbmc.h5ad pbmc.h5seurat
 ```
 

@@ -1057,6 +1057,64 @@ async fn writer_shards_x() {
     }
 }
 
+/// A shard size given in bytes sets the shard of `data` and `indices`, each by
+/// its own element size and never under one chunk, and X reads back exactly.
+#[tokio::test]
+async fn writer_takes_a_shard_size() {
+    use super::writer::SUBCHUNK_ELEMS;
+    use crate::dtype::{DataType, TypedVec};
+    use crate::ir::SparseMatrixCSR;
+    let chunk = SUBCHUNK_ELEMS;
+    let nnz = 2 * chunk + 5;
+    let n = nnz as usize;
+    let indices: Vec<u32> = (0..nnz as u32).collect();
+    // (shard bytes, dtype, data shard, indices shard): f64 values are twice
+    // as wide as the i32 indices, so the same bytes hold half as many.
+    let cases = [
+        (8 * chunk, DataType::F32, 2 * chunk, 2 * chunk),
+        (8 * chunk, DataType::F64, chunk, 2 * chunk),
+        (1, DataType::F32, chunk, chunk),
+    ];
+    for (bytes, dtype, data_shard, indices_shard) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("a.zarr");
+        let data = match dtype {
+            DataType::F64 => TypedVec::F64((0..n).map(|k| k as f64 + 1.0).collect()),
+            _ => TypedVec::F32((0..n).map(|k| (k % 1000) as f32 + 1.0).collect()),
+        };
+        let mut w = ZarrAdWriter::create_with_shard_size(&out, 1, n, dtype, "X", bytes).unwrap();
+        w.write_x_chunk(&MatrixChunk {
+            row_offset: 0,
+            nrows: 1,
+            data: SparseMatrixCSR {
+                shape: (1, n),
+                indptr: vec![0, nnz],
+                indices: indices.clone(),
+                data: data.clone(),
+            },
+        })
+        .await
+        .unwrap();
+        w.finalize().await.unwrap();
+        for (name, shard) in [("data", data_shard), ("indices", indices_shard)] {
+            let arr = out.join("X").join(name);
+            let meta: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(arr.join("zarr.json")).unwrap()).unwrap();
+            assert_eq!(
+                meta["chunk_grid"]["configuration"]["chunk_shape"],
+                serde_json::json!([shard]),
+                "{name}, {bytes} bytes, {dtype:?}"
+            );
+            let files = std::fs::read_dir(arr.join("c")).unwrap().count() as u64;
+            assert_eq!(files, nnz.div_ceil(shard), "{name}, {bytes} bytes");
+        }
+        let mut rd = ZarrAdReader::open(&out, 1).unwrap();
+        let c = rd.x_stream().next().await.unwrap().unwrap();
+        assert_eq!(c.data.indices, indices);
+        assert_eq!(c.data.data, data);
+    }
+}
+
 /// The root `zarr.json` holds every node's metadata as stored, and two writes
 /// give the same bytes.
 #[tokio::test]

@@ -51,9 +51,12 @@ const CHUNK_ELEMS: u64 = 1 << 20;
 /// Elements per chunk inside a shard of the growable `data`/`indices` arrays
 /// (1 MiB of f32).
 pub(super) const SUBCHUNK_ELEMS: u64 = 1 << 18;
-/// Elements per shard, i.e. per file, of the growable arrays (256 MiB of f32).
-/// The writer buffers one shard per array. Small in tests, to cross shards.
+/// Default elements per shard, i.e. per file, of the growable arrays (256 MiB
+/// of f32). The writer buffers one shard per array. Small in tests, to cross
+/// shards.
 pub(super) const SHARD_ELEMS: u64 = SUBCHUNK_ELEMS * if cfg!(test) { 4 } else { 256 };
+/// Default uncompressed bytes per shard: `SHARD_ELEMS` 4-byte values.
+pub const DEFAULT_SHARD_BYTES: u64 = SHARD_ELEMS * 4;
 /// zstd level 0 is the library default (3), which is what anndata writes.
 const ZSTD_LEVEL: i32 = 0;
 
@@ -592,6 +595,8 @@ struct Growable {
     /// Little-endian bytes not yet stored.
     buf: Vec<u8>,
     elem_size: usize,
+    /// Elements per shard: whole chunks, at least one.
+    shard: u64,
 }
 
 /// An empty sharded 1-D array with shards of `shard` elements.
@@ -615,14 +620,24 @@ fn create_growable_array(
 }
 
 impl Growable {
-    fn create(store: &Store, path: &str, data_type: ZDataType, fill: FillValue) -> Result<Self> {
+    /// `shard_bytes` is the uncompressed size of a shard, rounded down to
+    /// whole chunks.
+    fn create(
+        store: &Store,
+        path: &str,
+        data_type: ZDataType,
+        fill: FillValue,
+        shard_bytes: u64,
+    ) -> Result<Self> {
         let elem_size = data_type.fixed_size().unwrap_or(1);
-        let arr = create_growable_array(store, path, data_type, fill, SHARD_ELEMS)?;
+        let shard = (shard_bytes / elem_size as u64 / SUBCHUNK_ELEMS).max(1) * SUBCHUNK_ELEMS;
+        let arr = create_growable_array(store, path, data_type, fill, shard)?;
         Ok(Self {
             arr,
             len: 0,
             buf: Vec::new(),
             elem_size,
+            shard,
         })
     }
 
@@ -635,8 +650,8 @@ impl Growable {
                 self.buf.extend(bytemuck::bytes_of(x).iter().rev().copied());
             }
         }
-        while self.buf.len() >= SHARD_ELEMS as usize * self.elem_size {
-            self.store_shard(SHARD_ELEMS, SHARD_ELEMS)?;
+        while self.buf.len() >= self.shard as usize * self.elem_size {
+            self.store_shard(self.shard, self.shard)?;
         }
         Ok(())
     }
@@ -648,7 +663,7 @@ impl Growable {
     /// this size, so a new one per shard grows the footprint by gigabytes.
     fn store_shard(&mut self, shard: u64, n: u64) -> Result<()> {
         let path = self.arr.path().as_str().to_string();
-        let index = self.len / SHARD_ELEMS;
+        let index = self.len / self.shard;
         let nbytes = shard as usize * self.elem_size;
         self.len += n;
         self.arr
@@ -664,7 +679,7 @@ impl Growable {
 
     fn finish(mut self) -> Result<()> {
         let n = (self.buf.len() / self.elem_size) as u64;
-        let mut shard = SHARD_ELEMS;
+        let mut shard = self.shard;
         if self.len == 0 {
             // Everything fits one shard: no larger than the data needs.
             shard = n.div_ceil(SUBCHUNK_ELEMS).max(1) * SUBCHUNK_ELEMS;
@@ -696,16 +711,18 @@ struct CsrState {
     indices: Growable,
     dtype: Option<DataType>,
     indptr: Vec<u64>,
+    shard_bytes: u64,
 }
 
-fn create_data(store: &Store, path: &str, dtype: DataType) -> Result<Growable> {
+fn create_data(store: &Store, path: &str, dtype: DataType, shard_bytes: u64) -> Result<Growable> {
     let path = format!("{path}/data");
-    match dtype {
-        DataType::F32 => Growable::create(store, &path, zdt::float32(), FillValue::from(0f32)),
-        DataType::F64 => Growable::create(store, &path, zdt::float64(), FillValue::from(0f64)),
-        DataType::I32 => Growable::create(store, &path, zdt::int32(), FillValue::from(0i32)),
-        DataType::U32 => Growable::create(store, &path, zdt::uint32(), FillValue::from(0u32)),
-    }
+    let (data_type, fill) = match dtype {
+        DataType::F32 => (zdt::float32(), FillValue::from(0f32)),
+        DataType::F64 => (zdt::float64(), FillValue::from(0f64)),
+        DataType::I32 => (zdt::int32(), FillValue::from(0i32)),
+        DataType::U32 => (zdt::uint32(), FillValue::from(0u32)),
+    };
+    Growable::create(store, &path, data_type, fill, shard_bytes)
 }
 
 impl CsrState {
@@ -714,16 +731,20 @@ impl CsrState {
         path: &str,
         shape: (usize, usize),
         dtype: Option<DataType>,
+        shard_bytes: u64,
     ) -> Result<Self> {
         let mut attrs = encoding("csr_matrix", "0.1.0");
         attrs.insert("shape".into(), json!([shape.0, shape.1]));
         create_group(store, path, attrs)?;
-        let data = dtype.map(|d| create_data(store, path, d)).transpose()?;
+        let data = dtype
+            .map(|d| create_data(store, path, d, shard_bytes))
+            .transpose()?;
         let indices = Growable::create(
             store,
             &format!("{path}/indices"),
             zdt::int32(),
             FillValue::from(0i32),
+            shard_bytes,
         )?;
         Ok(Self {
             path: path.to_string(),
@@ -731,6 +752,7 @@ impl CsrState {
             indices,
             dtype,
             indptr: vec![0],
+            shard_bytes,
         })
     }
 
@@ -739,7 +761,9 @@ impl CsrState {
         let dtype = *self.dtype.get_or_insert(csr.data.dtype());
         let data = match &mut self.data {
             Some(d) => d,
-            None => self.data.insert(create_data(store, &self.path, dtype)?),
+            None => self
+                .data
+                .insert(create_data(store, &self.path, dtype, self.shard_bytes)?),
         };
         if !csr.indices.is_empty() {
             match (&csr.data, dtype) {
@@ -765,7 +789,7 @@ impl CsrState {
         // No chunks: an empty matrix still needs its data array.
         let data = match self.data {
             Some(d) => d,
-            None => create_data(store, &self.path, DataType::F32)?,
+            None => create_data(store, &self.path, DataType::F32, self.shard_bytes)?,
         };
         data.finish()?;
         self.indices.finish()?;
@@ -785,6 +809,7 @@ pub struct ZarrAdWriter {
     n_vars: usize,
     x: Option<CsrState>,
     sparse: Option<CsrState>,
+    shard_bytes: u64,
 }
 
 impl ZarrAdWriter {
@@ -808,6 +833,22 @@ impl ZarrAdWriter {
         dtype: DataType,
         x_path: &str,
     ) -> Result<Self> {
+        Self::create_with_shard_size(path, n_obs, n_vars, dtype, x_path, DEFAULT_SHARD_BYTES)
+    }
+
+    /// As [`create_at`](Self::create_at), with shards of `shard_bytes`
+    /// uncompressed bytes for the values and for the column indices of X,
+    /// layers, obsp and raw, rounded down to whole chunks (at least one). The
+    /// writer holds one shard of each in memory: smaller shards lower peak
+    /// memory and write more files.
+    pub fn create_with_shard_size<P: AsRef<Path>>(
+        path: P,
+        n_obs: usize,
+        n_vars: usize,
+        dtype: DataType,
+        x_path: &str,
+        shard_bytes: u64,
+    ) -> Result<Self> {
         let root = path.as_ref();
         std::fs::create_dir_all(root)?;
         let store: Store =
@@ -823,13 +864,14 @@ impl ZarrAdWriter {
                 "x_path must be \"X\" or \"layers/<name>\", got {x_path:?}"
             )));
         }
-        let x = CsrState::begin(&store, x_path, (n_obs, n_vars), Some(dtype))?;
+        let x = CsrState::begin(&store, x_path, (n_obs, n_vars), Some(dtype), shard_bytes)?;
         Ok(Self {
             store,
             n_obs,
             n_vars,
             x: Some(x),
             sparse: None,
+            shard_bytes,
         })
     }
 
@@ -891,7 +933,13 @@ impl DatasetWriter for ZarrAdWriter {
         // The value type is the first chunk's, as in the h5ad writer: a float
         // layer next to an int X stays float.
         let path = format!("{group_prefix}/{name}");
-        self.sparse = Some(CsrState::begin(&self.store, &path, meta.shape, None)?);
+        self.sparse = Some(CsrState::begin(
+            &self.store,
+            &path,
+            meta.shape,
+            None,
+            self.shard_bytes,
+        )?);
         Ok(())
     }
 
