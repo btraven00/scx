@@ -14,19 +14,16 @@
           "type": "generic",
           "path": "/r/picklerick/DESCRIPTION"
         }
-      ],
-      "release-as": "0.6.3"
+      ]
     },
     "crates/scx-cli": {
       "release-type": "rust",
-      "package-name": "scx-cli",
-      "release-as": "0.6.3"
+      "package-name": "scx-cli"
     },
     "python/picklerick": {
       "release-type": "rust",
       "package-name": "picklerick-py-native",
-      "component": "picklerick",
-      "release-as": "0.6.3"
+      "component": "picklerick"
     }
   },
   "plugins": [
