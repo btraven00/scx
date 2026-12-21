@@ -1978,6 +1978,39 @@ fn short_shape_attr_is_an_error() {
     assert!(err.to_string().contains("shape"), "{err}");
 }
 
+/// A matrix that `open` can't lay out is an error there, not at the first
+/// chunk: an indptr that disagrees with the shape, by row for CSR and by gene
+/// for CSC, and a dense X that isn't 2-D.
+#[test]
+fn malformed_x_is_an_error_on_open() {
+    let open_err = |build: &dyn Fn(&File)| {
+        let tmp = NamedTempFile::with_suffix(".h5ad").unwrap();
+        build(&File::create(tmp.path()).unwrap());
+        let err = H5AdReader::open(tmp.path(), 2).err();
+        err.expect("malformed X accepted").to_string()
+    };
+    // 3 x 3 with an indptr of 3 entries: one short on either axis.
+    let short = |f: &File| write_csr_group(f, "X", (3, 3), &[0, 1, 2], &[0, 1], &[1.0, 2.0]);
+
+    let err = open_err(&short);
+    assert!(err.contains("expected n_rows + 1 = 4"), "{err}");
+
+    let err = open_err(&|f| {
+        short(f);
+        crate::h5_str::write_str_attr(&f.group("X").unwrap(), "encoding-type", "csc_matrix")
+            .unwrap();
+    });
+    assert!(err.contains("expected n_vars + 1 = 4"), "{err}");
+
+    let err = open_err(&|f| {
+        f.new_dataset_builder()
+            .with_data(&[1f32, 2.0])
+            .create("X")
+            .unwrap();
+    });
+    assert!(err.contains("dense X must be 2-D"), "{err}");
+}
+
 /// An obs column the reader can't decode used to be dropped with a warning,
 /// so a conversion silently lost metadata.
 #[tokio::test]
