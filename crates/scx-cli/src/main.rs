@@ -253,8 +253,9 @@ enum Cli {
         /// Write X gene-major (each gene's cells contiguous, stored as
         /// anndata `csc_matrix`; `.h5ad` output only), for per-gene
         /// consumers. X is read once to count, then once per block of genes
-        /// that fits --transpose-mem.
-        #[arg(long)]
+        /// that fits --transpose-mem. Also spelled --feature-major: the
+        /// var axis need not hold genes.
+        #[arg(long, visible_alias = "feature-major")]
         gene_major: bool,
 
         /// Memory budget in GB for transposing X: the nonzeros held at a time
