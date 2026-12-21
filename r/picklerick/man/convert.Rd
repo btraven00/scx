@@ -34,7 +34,8 @@ assay name of H5Seurat output (\code{"RNA"} when \code{NULL}).}
 \item{where}{Keep only some cells: a named list mapping \code{obs} columns to
 the values they may take, e.g. \code{list(cell_type = c("B", "T"), donor = "d1")}. A cell is kept when every column holds one of its values.
 Values are compared as text (\code{TRUE}/\code{FALSE} match Python's
-\code{True}/\code{False}); \code{NA} never matches. X, layers, raw counts, \code{obs} and
+\code{True}/\code{False}); \code{NA} never matches, and a column given only \code{NA} is
+an error. X, layers, raw counts, \code{obs} and
 \code{obsm} keep the matching cells, and \code{obsp} graphs those cells on both
 axes; genes and \code{uns} are unchanged. The matrix still streams: h5ad,
 Zarr, dgCMatrix H5Seurat and 10x HDF5 inputs read only the matching
