@@ -22,6 +22,16 @@ golden <- function(name) {
   p
 }
 
+# A tiny fixture (tests/fixtures/tiny/, tracked in git: runs in CI), skipping
+# the test when it is absent.
+tiny <- function(name) {
+  p <- file.path(SCX_ROOT, "tests", "fixtures", "tiny", name)
+  skip_if_no_fixture(p)
+  p
+}
+
+expected <- function() jsonlite::fromJSON(tiny("expected.json"))
+
 skip_if_no_fixture <- function(...) {
   paths <- c(...)
   for (p in paths) {
