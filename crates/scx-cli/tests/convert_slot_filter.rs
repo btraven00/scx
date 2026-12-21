@@ -198,3 +198,73 @@ fn only_obsm_key_keeps_that_embedding() {
     let varm = futures::executor::block_on(r.varm()).unwrap().map;
     assert_eq!(varm.keys().collect::<Vec<_>>(), ["float32"]);
 }
+
+/// `--shard-size` is refused for output other than Zarr.
+#[test]
+fn shard_size_is_refused_for_h5ad_output() {
+    let input = fixture("norman_subset.h5ad");
+    let dir = tempfile::tempdir().unwrap();
+    let run = convert(&input, &dir.path().join("out.h5ad"), &["--shard-size", "1"]);
+    assert!(!run.status.success());
+    let stderr = String::from_utf8_lossy(&run.stderr);
+    assert!(stderr.contains("only applies to .zarr"), "{stderr}");
+}
+
+/// `--shard-size 1` writes 1 MiB shards: X with a little over one chunk of
+/// values takes two files, where the default fits it in one two-chunk shard.
+#[cfg(feature = "zarr")]
+#[test]
+fn shard_size_sets_the_shard_of_zarr_output() {
+    use scx_core::dtype::{DataType, TypedVec};
+    use scx_core::ir::{MatrixChunk, ObsTable, SparseMatrixCSR, VarTable};
+    use scx_core::stream::DatasetWriter;
+    use scx_core::zarr_ad::ZarrAdWriter;
+
+    let n = (1usize << 18) + 5;
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("in.zarr");
+    let mut w = ZarrAdWriter::create(&input, 1, n, DataType::F32).unwrap();
+    futures::executor::block_on(async {
+        let obs = ObsTable {
+            index: vec!["c0".into()],
+            columns: vec![],
+        };
+        let var = VarTable {
+            index: (0..n).map(|i| format!("g{i}")).collect(),
+            columns: vec![],
+        };
+        w.write_obs(&obs).await.unwrap();
+        w.write_var(&var).await.unwrap();
+        let chunk = MatrixChunk {
+            row_offset: 0,
+            nrows: 1,
+            data: SparseMatrixCSR {
+                shape: (1, n),
+                indptr: vec![0, n as u64],
+                indices: (0..n as u32).collect(),
+                data: TypedVec::F32(vec![1.0; n]),
+            },
+        };
+        w.write_x_chunk(&chunk).await.unwrap();
+        w.finalize().await.unwrap();
+    });
+
+    for (name, extra, shard, files) in [
+        ("default.zarr", &[][..], 1u64 << 19, 1),
+        ("small.zarr", &["--shard-size", "1"][..], 1 << 18, 2),
+    ] {
+        let out = dir.path().join(name);
+        let run = convert(&input, &out, extra);
+        let stderr = String::from_utf8_lossy(&run.stderr);
+        assert!(run.status.success(), "{stderr}");
+        let arr = out.join("X/data");
+        let meta: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(arr.join("zarr.json")).unwrap()).unwrap();
+        assert_eq!(
+            meta["chunk_grid"]["configuration"]["chunk_shape"],
+            serde_json::json!([shard]),
+            "{name}"
+        );
+        assert_eq!(std::fs::read_dir(arr.join("c")).unwrap().count(), files);
+    }
+}
