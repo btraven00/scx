@@ -164,7 +164,8 @@ inflate per pass.
   transposed within `--transpose-mem` (default 4 GB), with a warning: in one
   read when the matrix and its transpose fit, else with the passes above
   swapped (count each cell's nonzeros, then one read per block of cells
-  that fits). `scx diff` does the same with the default budget.
+  that fits). `scx diff` and R's eager `read_h5ad()` do the same with the
+  default budget.
 - `concat` and `snapshot` refuse a gene-major input up front, because they
   stream X by cell. Convert it to CSR with anndata first.
 - Every read in step 1 decodes all of X. A single-read alternative would

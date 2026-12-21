@@ -1830,6 +1830,42 @@ async fn csc_x_streams_by_gene_only() {
     assert!(err.to_string().contains("--gene-major"), "{err}");
 }
 
+/// Regression: an eager read (R's `read_h5ad`) streamed X by cell and failed
+/// on a gene-major (CSC) file. `x_by_cell` is what it reads through now: the
+/// rows of [[1, 0, 2], [0, 3, 0]], stored by column, come back by cell.
+#[tokio::test]
+async fn csc_x_reads_by_cell_for_an_eager_read() {
+    use futures::StreamExt;
+    let tmp = NamedTempFile::with_suffix(".h5ad").unwrap();
+    {
+        let f = File::create(tmp.path()).unwrap();
+        let (ptr, cells) = ([0, 1, 2, 3], [0, 1, 0]);
+        write_sparse_group(
+            &f,
+            "X",
+            "csc_matrix",
+            (2, 3),
+            &ptr,
+            &cells,
+            &[1.0, 3.0, 2.0],
+        );
+    }
+    let mut r = H5AdReader::open(tmp.path(), 1).unwrap();
+    assert_eq!(r.shape(), (2, 3));
+    let chunks: Vec<_> = crate::transpose::x_by_cell(&mut r, 1)
+        .map(|c| c.expect("CSC X read by cell"))
+        .collect()
+        .await;
+    let rows: Vec<(usize, Vec<u32>, Vec<f64>)> = chunks
+        .iter()
+        .map(|c| (c.row_offset, c.data.indices.clone(), c.data.data.to_f64()))
+        .collect();
+    assert_eq!(
+        rows,
+        [(0, vec![0, 2], vec![1.0, 2.0]), (1, vec![1], vec![3.0])]
+    );
+}
+
 /// Regression: a CSC layer or obsp matrix was first read as CSR (silently
 /// transposed), then rejected, which failed the whole file. Both now read as
 /// the matrix they store. The 2x3 matrix [[1, 0, 2], [0, 3, 0]] is stored by

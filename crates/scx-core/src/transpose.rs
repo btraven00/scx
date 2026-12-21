@@ -47,6 +47,23 @@ pub async fn copy_x_csc(
     Ok(n)
 }
 
+/// X by cell, however it is stored, for callers that hold all of it anyway
+/// (an eager read into memory). Cell-major X is the reader's own
+/// [`x_stream`](DatasetReader::x_stream), in the reader's chunks; gene-major
+/// (CSC) X goes through [`x_cell_major_stream`] in chunks of `chunk` cells,
+/// within [`DEFAULT_TRANSPOSE_MEM`]: one read of X when it fits, else one to
+/// count and one per block of cells.
+pub fn x_by_cell(
+    reader: &mut (dyn DatasetReader + Send),
+    chunk: usize,
+) -> crate::stream::ChunkStream<'_> {
+    if reader.x_col_ptr().is_empty() {
+        reader.x_stream()
+    } else {
+        x_cell_major_stream(reader, DEFAULT_TRANSPOSE_MEM, chunk)
+    }
+}
+
 /// Bytes [`x_cell_major`] holds for the reader's gene-major X: its nonzeros
 /// (cell id + value) twice, as read and as transposed. 0 for cell-major X.
 pub fn cell_major_bytes(reader: &dyn DatasetReader) -> u64 {
