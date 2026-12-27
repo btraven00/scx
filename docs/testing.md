@@ -116,10 +116,11 @@ both h5seurat writers, BPCells dir, npy snapshot), reads it back with scx's
 readers and requires `scx diff` (exact floats) to find nothing: shape, cell
 and gene names, X, obs columns of every type with missing values, and an
 embedding. Shapes go down to 0 cells
-or 0 genes, and the chunk size is random, so chunk boundaries move. Each
-format's documented changes are applied to the expected dataset first
-(`expected`): h5seurat stores a missing string as "" and drops a categorical's
-`ordered`; storage-type changes are notes to diff, not differences.
+or 0 genes, and the chunk size is random, so chunk boundaries move. Nothing
+is adjusted before comparing: storage-type changes are notes to diff, not
+differences. (The one documented loss the generator cannot reach: in an
+h5seurat string column that has a missing value, the text "NA" also reads
+back missing, as in R; `h5seurat/tests.rs` pins it.)
 
 - `PROPTEST_CASES=500 cargo test -p scx-core --test roundtrip_prop` for more
   cases than the default 32 per writer.

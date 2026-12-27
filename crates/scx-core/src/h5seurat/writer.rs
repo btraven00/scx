@@ -445,6 +445,11 @@ pub(crate) const OBSM_KEY_ATTR: &str = "scx_obsm_key";
 /// R's NA for integers and factor codes.
 const NA_INTEGER: i32 = i32::MIN;
 
+/// What a missing string is written as, and the rhdf5 attribute on a string
+/// dataset that says its "NA" entries are missing values.
+pub(crate) const NA_STRING: &str = "NA";
+pub(crate) const AS_NA_ATTR: &str = "as.na";
+
 fn seurat_write_col(grp: &Group, col: &Column) -> Result<()> {
     let name = col.name.as_str();
     let na = |i: usize| col.is_na(i);
@@ -511,16 +516,35 @@ fn seurat_write_col(grp: &Group, col: &Column) -> Result<()> {
                     .collect(),
             )?;
         }
-        // TODO: a missing string is written as "" (SeuratDisk has no NA for
-        // plain character columns); write it as a factor if NA must survive.
+        // HDF5 strings have no NA. R writes NA_character_ as the text "NA";
+        // rhdf5 also sets an int `as.na` = 1 attribute on the dataset and
+        // reads every "NA" of such a dataset back as NA. scx does the same,
+        // for a column with a missing value only: without one there is no
+        // attribute, and a "NA" that is text stays text. SeuratDisk (hdf5r)
+        // ignores the attribute and gives "NA", as for a file R wrote.
         ColumnData::String(v) => {
-            // The value at a missing position is a placeholder, not data.
+            let any_na = (0..v.len()).any(na);
+            if any_na && v.iter().enumerate().any(|(i, x)| !na(i) && x == NA_STRING) {
+                tracing::warn!(
+                    "column '{name}' has missing values and the text \"{NA_STRING}\": \
+                     both read back as missing"
+                );
+            }
             let v: Vec<String> = v
                 .iter()
                 .enumerate()
-                .map(|(i, x)| if na(i) { String::new() } else { x.clone() })
+                .map(|(i, x)| {
+                    if na(i) {
+                        NA_STRING.to_string()
+                    } else {
+                        x.clone()
+                    }
+                })
                 .collect();
-            write_strings(grp, name, &v)?;
+            let ds = write_strings(grp, name, &v)?;
+            if any_na {
+                ds.new_attr::<i32>().create(AS_NA_ATTR)?.write_scalar(&1)?;
+            }
         }
         // SeuratDisk saves any factor as values + levels, with no ordered
         // flag; scConvert marks an ordered one with an int `ordered` = 1
