@@ -790,8 +790,9 @@ async fn one_byte_int_columns_stay_ints() {
     assert!(matches!(col("i8col"), ColumnData::Int(v) if v == vec![-1; n]));
 }
 
-/// Every typed uns dtype, 1-D to 3-D, at the top level and nested, survives
-/// a write and read through h5ad, h5seurat and Zarr unchanged.
+/// Every typed uns dtype, 1-D to 3-D, at the top level and nested, and sparse
+/// matrices (which lost their encoding and shape), survive a write and read
+/// through h5ad, h5seurat and Zarr unchanged.
 #[tokio::test]
 async fn typed_uns_arrays_round_trip_in_every_format() {
     use crate::dtype::{DataType, TypedVec};
@@ -805,7 +806,16 @@ async fn typed_uns_arrays_round_trip_in_every_format() {
     let arr = |shape: Vec<usize>, data| UnsArray { shape, data };
     let r = || 0..N;
     let uns = UnsTable {
-        raw: serde_json::json!({"a": {"k": 1}}),
+        raw: serde_json::json!({
+            "a": {"k": 1, "csc": {
+                "encoding-type": "csc_matrix", "shape": [3, 2],
+                "data": [1.5, 2.5], "indices": [0, 2], "indptr": [0, 2, 2],
+            }},
+            "empty": {
+                "encoding-type": "csr_matrix", "shape": [1, 4],
+                "data": [], "indices": [], "indptr": [0, 0],
+            },
+        }),
         arrays: [
             (
                 "a/b/i8",
@@ -923,8 +933,25 @@ async fn typed_uns_arrays_round_trip_in_every_format() {
         let got = rd.uns().await.unwrap();
         assert_eq!(got.arrays, uns.arrays, "{name}");
         assert_eq!(got.raw["a"]["k"], 1, "{name}");
+        assert_eq!(got.raw["a"]["csc"], uns.raw["a"]["csc"], "{name}");
+        assert_eq!(got.raw["empty"], uns.raw["empty"], "{name}");
         assert_eq!(got.keys(), uns.keys(), "{name}");
     }
+
+    // On disk the encoding and shape are attributes, as anndata reads them.
+    let store = ZarrAdReader::open(&zarr, CHUNK).unwrap().store;
+    let Some(super::Node::Group(attrs)) = super::node(&store, "uns/a/csc") else {
+        panic!("uns/a/csc is not a group")
+    };
+    assert_eq!(attrs["encoding-type"], "csc_matrix");
+    assert_eq!(attrs["shape"], serde_json::json!([3, 2]));
+    let mut names = super::children(&store, "uns/a/csc");
+    names.sort();
+    assert_eq!(names, ["data", "indices", "indptr"]);
+    let Some(super::Node::Array(ids)) = super::node(&store, "uns/empty/indices") else {
+        panic!("uns/empty/indices is not an array")
+    };
+    assert_eq!(*ids.data_type(), super::zdt::int64());
 }
 
 /// X streamed in chunks that straddle zarr chunk and shard boundaries, one of

@@ -479,7 +479,7 @@ fn write_dense_dict(store: &Store, path: &str, map: &HashMap<String, DenseMatrix
 // ---------------------------------------------------------------------------
 
 fn write_json(store: &Store, path: &str, value: &Value) -> Result<()> {
-    use crate::h5_json::{numeric_array, Num};
+    use crate::h5_json::{is_empty_index, numeric_array, sparse_tag, Num};
     let scalar_enc = encoding("numeric-scalar", "0.2.0");
     if let Value::Array(a) = value {
         if let Some((shape, num)) = numeric_array(a) {
@@ -570,6 +570,21 @@ fn write_json(store: &Store, path: &str, value: &Value) -> Result<()> {
             Ok(())
         }
         Value::Object(map) => {
+            if let Some((kind, shape)) = sparse_tag(map) {
+                let mut attrs = encoding(kind, "0.1.0");
+                attrs.insert("shape".into(), json!(shape));
+                create_group(store, path, attrs)?;
+                for (k, v) in map {
+                    let child = format!("{path}/{k}");
+                    if is_empty_index(k, v) {
+                        let fill = FillValue::from(0i64);
+                        write_nd::<i64>(store, &child, zdt::int64(), fill, &[0], &[])?;
+                    } else if k != "encoding-type" && k != "shape" {
+                        write_json(store, &child, v)?;
+                    }
+                }
+                return Ok(());
+            }
             create_group(store, path, encoding("dict", "0.1.0"))?;
             for (k, v) in map {
                 write_json(store, &format!("{path}/{k}"), v)?;
