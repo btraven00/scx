@@ -827,6 +827,17 @@ fn walk_group(
         };
         map.insert(name, value);
     }
+    // A sparse matrix keeps its encoding and shape (see h5_json::sparse_tag).
+    if let Some(Node::Group(attrs)) = node(store, path) {
+        let kind = attrs.get("encoding-type").and_then(Value::as_str);
+        if kind.is_some_and(crate::h5_json::is_sparse) {
+            for key in ["encoding-type", "shape"] {
+                if let Some(v) = attrs.get(key) {
+                    map.insert(key.into(), v.clone());
+                }
+            }
+        }
+    }
     Value::Object(map)
 }
 

@@ -5,6 +5,8 @@
 //! matrices) bypass JSON as typed `UnsArray`s.
 //! Writing for AnnData also sets the `encoding-type` attributes anndata
 //! expects; Seurat's `misc` has none.
+//! A sparse matrix is an object of its arrays plus its two attributes,
+//! `encoding-type` and `shape`, as entries (see [`sparse_tag`]).
 
 use hdf5::types::{TypeDescriptor, VarLenAscii, VarLenUnicode};
 use hdf5::{Group, H5Type, Location};
@@ -124,6 +126,28 @@ pub(crate) fn nest(values: Vec<Value>, shape: &[usize]) -> Value {
     )
 }
 
+/// The encoding and shape of an object that is an anndata sparse matrix. The
+/// readers put the group's `encoding-type` and `shape` attributes beside its
+/// `data`, `indices` and `indptr`; the AnnData writers make them attributes
+/// again. Large arrays are typed and not in `map`, so they are not checked.
+pub(crate) fn sparse_tag(map: &serde_json::Map<String, Value>) -> Option<(&str, [u64; 2])> {
+    let kind = map.get("encoding-type")?.as_str()?;
+    let [nrows, ncols] = map.get("shape")?.as_array()?.as_slice() else {
+        return None;
+    };
+    is_sparse(kind).then_some((kind, [nrows.as_u64()?, ncols.as_u64()?]))
+}
+
+pub(crate) fn is_sparse(encoding: &str) -> bool {
+    matches!(encoding, "csr_matrix" | "csc_matrix")
+}
+
+/// Is entry `key` of a sparse matrix an empty index array? JSON has no type
+/// for it, and the default for an empty array, float, is no index type.
+pub(crate) fn is_empty_index(key: &str, v: &Value) -> bool {
+    matches!(key, "indices" | "indptr") && v.as_array().is_some_and(|a| a.is_empty())
+}
+
 /// Write `value` as `parent/name`. `null` has no HDF5 form and is skipped.
 /// An array that isn't all-bool, all-number or all-string (mixed, or holding
 /// objects) is written as a group keyed "0", "1", ... — the closest AnnData
@@ -177,6 +201,21 @@ pub(crate) fn write_json(parent: &Group, name: &str, value: &Value, enc: Encodin
         }
         Value::Object(map) => {
             let grp = crate::h5::create_group(parent, name)?;
+            if let (Encoding::AnnData, Some((kind, shape))) = (enc, sparse_tag(map)) {
+                encode(&grp, enc, kind, "0.1.0")?;
+                grp.new_attr::<i64>()
+                    .shape(2)
+                    .create("shape")?
+                    .write(&shape.map(|n| n as i64))?;
+                for (k, v) in map {
+                    if is_empty_index(k, v) {
+                        array::<i64>(&grp, k, Vec::new(), enc, "array")?;
+                    } else if k != "encoding-type" && k != "shape" {
+                        write_json(&grp, k, v, enc)?;
+                    }
+                }
+                return Ok(());
+            }
             encode(&grp, enc, "dict", "0.1.0")?;
             for (k, v) in map {
                 write_json(&grp, k, v, enc)?;
@@ -223,6 +262,13 @@ fn read_tree(
         };
         if let Some(value) = value {
             map.insert(name, value);
+        }
+    }
+    let kind = crate::h5_str::read_str_attr(&grp, "encoding-type").unwrap_or_default();
+    if is_sparse(&kind) {
+        if let Ok(shape) = grp.attr("shape").and_then(|a| a.read_raw::<i64>()) {
+            map.insert("encoding-type".into(), kind.into());
+            map.insert("shape".into(), shape.into());
         }
     }
     Ok(Value::Object(map))
@@ -519,6 +565,80 @@ mod tests {
             .unwrap()
             .is_nan());
         assert_eq!(read_uns(&f, "out").unwrap().raw, want);
+    }
+
+    /// Regression (anndataR uns-mat_*_csparse / _rsparse): a sparse matrix in
+    /// uns came back as a dict of its three arrays, without the attributes
+    /// that say it is CSR or CSC and what shape it has. Written as anndata
+    /// does: small and nested, empty, and large enough for typed arrays.
+    #[test]
+    fn sparse_matrices_keep_encoding_and_shape() {
+        let tmp = tempfile::NamedTempFile::with_suffix(".h5").unwrap();
+        let f = hdf5::File::create(tmp.path()).unwrap();
+        let sparse = |path: &str, kind: &str, shape: [i64; 2], indptr: &[i32], nnz: usize| {
+            let g = f.create_group(path).unwrap();
+            encode(&g, Encoding::AnnData, kind, "0.1.0").unwrap();
+            let attr = g.new_attr::<i64>().shape(2).create("shape").unwrap();
+            attr.write(&shape).unwrap();
+            let enc = Encoding::AnnData;
+            let ids = (0..nnz as i32).collect();
+            array::<i32>(&g, "indptr", indptr.to_vec(), enc, "array").unwrap();
+            array::<i32>(&g, "indices", ids, enc, "array").unwrap();
+            array::<f64>(&g, "data", vec![1.5; nnz], enc, "array").unwrap();
+        };
+        let n = UNS_TYPED_MIN;
+        let cases = [
+            ("a/csc", "csc_matrix", [3i64, 2], vec![0, 2, 2], 2),
+            ("csr", "csr_matrix", [2, 3], vec![0, 2, 2], 2),
+            ("empty", "csc_matrix", [4, 1], vec![0, 0], 0),
+            ("large", "csr_matrix", [1, n as i64], vec![0, n as i32], n),
+        ];
+        for (path, kind, shape, indptr, nnz) in &cases {
+            sparse(&format!("uns/{path}"), kind, *shape, indptr, *nnz);
+        }
+
+        let uns = read_uns(&f, "uns").unwrap();
+        assert_eq!(
+            uns.raw["a"]["csc"],
+            serde_json::json!({
+                "encoding-type": "csc_matrix", "shape": [3, 2],
+                "data": [1.5, 1.5], "indices": [0, 1], "indptr": [0, 2, 2],
+            })
+        );
+        assert!(uns.arrays.contains_key("large/indices"));
+
+        let out = f.create_group("out").unwrap();
+        for (k, v) in uns.raw.as_object().unwrap() {
+            write_json(&out, k, v, Encoding::AnnData).unwrap();
+        }
+        write_arrays(&out, &uns.arrays, Encoding::AnnData, None).unwrap();
+        for (path, kind, shape, indptr, nnz) in &cases {
+            let g = out.group(path).unwrap();
+            let enc = crate::h5_str::read_str_attr(&g, "encoding-type").unwrap();
+            assert_eq!(enc, *kind, "{path}");
+            let got = g.attr("shape").unwrap().read_raw::<i64>().unwrap();
+            assert_eq!(got, shape, "{path}");
+            // Attributes only, not also datasets beside the arrays.
+            let mut names = g.member_names().unwrap();
+            names.sort();
+            assert_eq!(names, ["data", "indices", "indptr"], "{path}");
+            for ids in ["indices", "indptr"] {
+                let ty = g.dataset(ids).unwrap().dtype().unwrap();
+                let ty = ty.to_descriptor().unwrap();
+                assert!(
+                    matches!(ty, TypeDescriptor::Integer(_)),
+                    "{path}/{ids}: {ty}"
+                );
+            }
+            let ptr = g.dataset("indptr").unwrap().read_raw::<i32>().unwrap();
+            assert_eq!(ptr, *indptr, "{path}");
+            assert_eq!(g.dataset("data").unwrap().size(), *nnz, "{path}");
+        }
+        let back = read_uns(&f, "out").unwrap();
+        assert_eq!(back.raw, uns.raw);
+        assert_eq!(back.arrays, uns.arrays);
+        let dict = crate::h5_str::read_str_attr(&out.group("a").unwrap(), "encoding-type");
+        assert_eq!(dict.unwrap(), "dict");
     }
 
     /// Regression (CELLxGENE Visium 392c10c6): a 19587x20330x3 uint8 tissue
