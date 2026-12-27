@@ -356,7 +356,25 @@ fn read_meta_column(file: &File, ds_path: &str) -> Result<(ColumnData, Vec<bool>
             )
         }
         TypeDescriptor::VarLenUnicode | TypeDescriptor::VarLenAscii => {
-            (ColumnData::String(read_strings(file, ds_path)?), Vec::new())
+            let mut v = read_strings(file, ds_path)?;
+            // rhdf5's (and the scx writer's) mark for NA_character_: with
+            // `as.na` set, every "NA" is a missing value. Scalar or length 1.
+            let as_na = ds.attr(super::writer::AS_NA_ATTR).is_ok_and(|a| {
+                a.read_raw::<i32>()
+                    .is_ok_and(|x| x.first().is_some_and(|&x| x != 0))
+            });
+            let missing: Vec<bool> = if as_na {
+                v.iter().map(|s| s == super::writer::NA_STRING).collect()
+            } else {
+                Vec::new()
+            };
+            // The value at a missing position is a placeholder, "" as elsewhere.
+            for (s, &m) in v.iter_mut().zip(&missing) {
+                if m {
+                    s.clear();
+                }
+            }
+            (ColumnData::String(v), missing)
         }
         other => {
             return Err(ScxError::InvalidFormat(format!(

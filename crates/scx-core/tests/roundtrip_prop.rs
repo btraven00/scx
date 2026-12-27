@@ -157,28 +157,6 @@ prop_compose! {
     }
 }
 
-/// What `out` is documented to store for `ds`, as its readers give it back:
-/// h5seurat writes a missing string as "" (SeuratDisk has no NA for
-/// character columns).
-/// Float NA as NaN, int64 as int32 and the like are notes, not differences,
-/// to `scx diff`, so they need nothing here.
-fn expected(mut ds: Dataset, out: Out) -> Dataset {
-    if matches!(out, Out::H5SeuratDgc | Out::H5SeuratBpcells) {
-        for col in &mut ds.obs.columns {
-            if let ColumnData::String(v) = &mut col.data {
-                if let Some(mask) = col.mask.take() {
-                    for (x, present) in v.iter_mut().zip(mask) {
-                        if !present {
-                            x.clear();
-                        }
-                    }
-                }
-            }
-        }
-    }
-    ds
-}
-
 /// Write `ds` with `out`, read it back, and require `scx diff` to find
 /// nothing, with exact float comparison.
 async fn check(ds: Dataset, out: Out) -> Result<(), TestCaseError> {
@@ -200,9 +178,7 @@ async fn check(ds: Dataset, out: Out) -> Result<(), TestCaseError> {
         },
         ..Default::default()
     };
-    let report = diff(&mut Mem(expected(ds, out)), &mut *back, &opts)
-        .await
-        .unwrap();
+    let report = diff(&mut Mem(ds), &mut *back, &opts).await.unwrap();
     let differing: Vec<_> = report
         .slots
         .iter()

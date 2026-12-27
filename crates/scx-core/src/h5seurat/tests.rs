@@ -1156,3 +1156,154 @@ async fn bpcells_graph_is_written_as_r_reads_it() {
 
     assert_eq!(read_graph_rows(tmp.path()).await, asymmetric_graph_rows());
 }
+
+/// obs and var with three string columns: one with missing values, one with a
+/// missing value beside the text "NA", one with the text "NA" and nothing missing.
+async fn write_na_strings<W: DatasetWriter>(mut w: W) {
+    let s = |v: &[&str]| ColumnData::String(v.iter().map(|x| x.to_string()).collect());
+    let columns = vec![
+        Column::with_missing("with_na", s(&["a", "", "c"]), [false, true, false]),
+        Column::with_missing("na_and_text", s(&["NA", "", "c"]), [false, true, false]),
+        Column::new("text_na", s(&["NA", "", "c"])),
+    ];
+    let names = |p: &str| (0..3).map(|i| format!("{p}{i}")).collect::<Vec<_>>();
+    w.write_obs(&ObsTable {
+        index: names("c"),
+        columns: columns.clone(),
+    })
+    .await
+    .unwrap();
+    w.write_var(&VarTable {
+        index: names("g"),
+        columns,
+    })
+    .await
+    .unwrap();
+    w.write_obsm(&Embeddings::default()).await.unwrap();
+    w.write_uns(&UnsTable::default()).await.unwrap();
+    w.write_x_chunk(&MatrixChunk {
+        row_offset: 0,
+        nrows: 3,
+        data: SparseMatrixCSR {
+            shape: (3, 3),
+            indptr: vec![0, 1, 1, 1],
+            indices: vec![0],
+            data: TypedVec::F64(vec![1.0]),
+        },
+    })
+    .await
+    .unwrap();
+    w.finalize().await.unwrap();
+}
+
+/// What `write_na_strings` must leave on disk and give back, obs and var alike.
+async fn check_na_strings(path: &std::path::Path) {
+    // On disk: "NA" at a missing position, and rhdf5's `as.na` = 1 on exactly
+    // the columns that have one, so R reads NA_character_ there and the text
+    // "NA" of a column with nothing missing stays text.
+    let f = File::open(path).unwrap();
+    let meta = f.group("meta.data").unwrap();
+    let as_na = |col: &str| {
+        meta.dataset(col)
+            .unwrap()
+            .attr("as.na")
+            .map(|a| a.read_scalar::<i32>().unwrap())
+            .ok()
+    };
+    let strings = |col: &str| crate::h5_str::read_strings(&meta, col).unwrap();
+    assert_eq!(strings("with_na"), ["a", "NA", "c"]);
+    assert_eq!(as_na("with_na"), Some(1));
+    assert_eq!(as_na("na_and_text"), Some(1));
+    assert_eq!(strings("text_na"), ["NA", "", "c"]);
+    assert_eq!(as_na("text_na"), None);
+    drop(f);
+
+    let mut r = H5SeuratReader::open(path, 10, None, None).unwrap();
+    for (slot, columns) in [
+        ("obs", r.obs().await.unwrap().columns),
+        ("var", r.var().await.unwrap().columns),
+    ] {
+        let col = |name: &str| {
+            let c = columns
+                .iter()
+                .find(|c| c.name == name)
+                .unwrap_or_else(|| panic!("{slot}/{name} missing"));
+            let ColumnData::String(v) = &c.data else {
+                panic!("{slot}/{name} is not a string column")
+            };
+            (0..v.len())
+                .map(|i| (!c.is_na(i)).then(|| v[i].clone()))
+                .collect::<Vec<_>>()
+        };
+        let some = |s: &str| Some(s.to_string());
+        assert_eq!(col("with_na"), [some("a"), None, some("c")], "{slot}");
+        // The format cannot tell the text "NA" from a missing value in a
+        // column that has one (R cannot either): both come back missing.
+        assert_eq!(col("na_and_text"), [None, None, some("c")], "{slot}");
+        assert_eq!(col("text_na"), [some("NA"), some(""), some("c")], "{slot}");
+    }
+}
+
+/// Regression: a missing string was written as "" with nothing marking it, so
+/// R (and scx) read an empty string where the source had NA.
+#[tokio::test]
+async fn dgcmatrix_missing_strings_survive() {
+    let tmp = tempfile::NamedTempFile::with_suffix(".h5seurat").unwrap();
+    let w =
+        H5SeuratWriter::create(tmp.path(), 3, 3, DataType::F64, None, None, None, false).unwrap();
+    write_na_strings(w).await;
+    check_na_strings(tmp.path()).await;
+}
+
+#[tokio::test]
+async fn bpcells_missing_strings_survive() {
+    let tmp = tempfile::NamedTempFile::with_suffix(".h5seurat").unwrap();
+    let w = crate::h5bpcells::BpcellsH5Writer::create(
+        tmp.path(),
+        3,
+        3,
+        DataType::F64,
+        None,
+        None,
+        None,
+        false,
+    )
+    .unwrap();
+    write_na_strings(w).await;
+    check_na_strings(tmp.path()).await;
+}
+
+/// A string column R wrote with rhdf5 (`as.na` as a length-1 array) or hdf5r
+/// (no attribute, so its "NA" is text, as SeuratDisk reads it).
+#[tokio::test]
+async fn as_na_attribute_of_other_writers_is_read() {
+    let tmp = tempfile::NamedTempFile::with_suffix(".h5seurat").unwrap();
+    let w =
+        H5SeuratWriter::create(tmp.path(), 3, 3, DataType::F64, None, None, None, false).unwrap();
+    write_na_strings(w).await;
+    let f = File::open_rw(tmp.path()).unwrap();
+    let meta = f.group("meta.data").unwrap();
+    let rhdf5 = meta.dataset("text_na").unwrap();
+    rhdf5
+        .new_attr::<i32>()
+        .shape(1)
+        .create("as.na")
+        .unwrap()
+        .write(&[1])
+        .unwrap();
+    meta.dataset("with_na")
+        .unwrap()
+        .delete_attr("as.na")
+        .unwrap();
+    drop((rhdf5, meta, f));
+
+    let mut r = H5SeuratReader::open(tmp.path(), 10, None, None).unwrap();
+    let obs = r.obs().await.unwrap();
+    let col = |name: &str| obs.columns.iter().find(|c| c.name == name).unwrap();
+    assert!(
+        col("text_na").is_na(0),
+        "rhdf5 `as.na` array: \"NA\" is missing"
+    );
+    assert!(!col("text_na").is_na(1));
+    assert!(col("with_na").mask.is_none(), "no `as.na`: \"NA\" is text");
+}
