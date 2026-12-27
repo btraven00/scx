@@ -7,6 +7,10 @@ use std::path::Path;
 use clap::Parser;
 use futures::StreamExt;
 use owo_colors::{OwoColorize, Stream::Stderr, Stream::Stdout};
+#[cfg(feature = "bixverse")]
+use scx_bixverse::open;
+#[cfg(not(feature = "bixverse"))]
+use scx_core::open;
 use scx_core::{
     bpcells::{BpcellsDatasetReader, BpcellsDirWriter},
     detect,
@@ -677,7 +681,7 @@ async fn validate_file(
         metadata_only: true,
         ..scx_core::OpenOptions::new(1000)
     };
-    let mut reader = scx_core::open(input, &opts)
+    let mut reader = open(input, &opts)
         .await
         .map_err(|e| anyhow::anyhow!("cannot open '{input}': {e}"))?;
     let report = run_validation(&mut *reader, &schema_parsed, input, schema).await?;
@@ -701,10 +705,10 @@ async fn run_diff(
         opts.map.push((x.trim().to_string(), y.trim().to_string()));
     }
     let open_opts = scx_core::OpenOptions::new(opts.chunk_size);
-    let mut ra = scx_core::open(a, &open_opts)
+    let mut ra = open(a, &open_opts)
         .await
         .map_err(|e| anyhow::anyhow!("cannot open '{a}': {e}"))?;
-    let mut rb = scx_core::open(b, &open_opts)
+    let mut rb = open(b, &open_opts)
         .await
         .map_err(|e| anyhow::anyhow!("cannot open '{b}': {e}"))?;
     Ok(scx_core::diff::diff(&mut *ra, &mut *rb, &opts).await?)
@@ -954,10 +958,10 @@ async fn run() -> anyhow::Result<()> {
                 }
                 #[cfg(feature = "bixverse")]
                 Some(Format::Bixverse) => {
-                    let mut r = scx_core::bixverse::BixverseReader::open(
+                    let mut r = scx_bixverse::BixverseReader::open(
                         input_path,
                         chunk,
-                        scx_core::bixverse::BixverseLayer::Raw,
+                        scx_bixverse::BixverseLayer::Raw,
                     )?;
                     inspect(&mut r, &input, "bixverse store").await?;
                 }
@@ -1115,7 +1119,7 @@ async fn run() -> anyhow::Result<()> {
                 )
                 .map_err(|e| anyhow::anyhow!("reading stdin: {e}"))?;
                 let path = spool.path().to_string_lossy().into_owned();
-                let inner = scx_core::open(&path, &opts).await.map_err(|e| {
+                let inner = open(&path, &opts).await.map_err(|e| {
                     anyhow::anyhow!(
                         "cannot open stdin: {e} (MatrixMarket is detected by its .mtx name, \
                          so it can't be piped)"
@@ -1123,7 +1127,7 @@ async fn run() -> anyhow::Result<()> {
                 })?;
                 Box::new(scx_core::spool::Spooled::new(inner, spool))
             } else {
-                scx_core::open(&input, &opts)
+                open(&input, &opts)
                     .await
                     .map_err(|e| anyhow::anyhow!("cannot open '{input}': {e}"))?
             };
@@ -1267,7 +1271,7 @@ async fn run() -> anyhow::Result<()> {
                 layer: Some(layer.clone()),
                 ..scx_core::OpenOptions::new(chunk_size)
             };
-            let mut reader = scx_core::open(&input, &opts)
+            let mut reader = open(&input, &opts)
                 .await
                 .map_err(|e| anyhow::anyhow!("cannot open '{input}': {e}"))?;
             let (n_obs, n_vars) = reader.shape();
@@ -1321,6 +1325,7 @@ async fn run() -> anyhow::Result<()> {
                 chunk_size,
                 dtype: dtype.parse::<DataType>()?,
                 compress,
+                open: |input, opts| Box::pin(open(input, opts)),
             };
             let (n_obs, n_vars) =
                 scx_core::concat::concat(&inputs, Path::new(&output), &opts).await?;

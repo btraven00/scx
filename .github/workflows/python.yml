@@ -10,6 +10,7 @@ on:
     paths:
       - "python/picklerick/**"
       - "crates/scx-core/**"
+      - "crates/scx-bixverse/**"
       - "tests/fixtures/**"
       - "Cargo.lock"
       - ".github/workflows/python.yml"

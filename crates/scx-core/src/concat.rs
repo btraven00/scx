@@ -96,6 +96,8 @@ pub struct ConcatOptions {
     pub chunk_size: usize,
     pub dtype: DataType,
     pub compress: Option<u8>,
+    /// Opens each input.
+    pub open: crate::OpenFn,
 }
 
 impl Default for ConcatOptions {
@@ -109,6 +111,7 @@ impl Default for ConcatOptions {
             chunk_size: 5000,
             dtype: DataType::F32,
             compress: None,
+            open: crate::factory::open_boxed,
         }
     }
 }
@@ -135,7 +138,7 @@ pub async fn concat(
     let open_opts = OpenOptions::new(opts.chunk_size);
     let mut readers = Vec::with_capacity(inputs.len());
     for input in inputs {
-        let reader = crate::open(input, &open_opts)
+        let reader = (opts.open)(input, &open_opts)
             .await
             .map_err(|e| ScxError::InvalidFormat(format!("cannot open '{input}': {e}")))?;
         // X streams by cell after obs/var are written: refuse now, not halfway.

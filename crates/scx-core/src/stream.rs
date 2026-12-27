@@ -17,7 +17,7 @@ pub type ChunkStream<'a> = Pin<Box<dyn Stream<Item = Result<MatrixChunk>> + Send
 /// Rows `0..n_rows` as consecutive chunks of up to `chunk_size` rows, each
 /// produced by `read` when the stream is polled. Every reader's X, layer and
 /// obsp stream is this loop around a function that reads one row range.
-pub(crate) fn row_chunks<'a, F>(n_rows: usize, chunk_size: usize, read: F) -> ChunkStream<'a>
+pub fn row_chunks<'a, F>(n_rows: usize, chunk_size: usize, read: F) -> ChunkStream<'a>
 where
     F: FnMut(Range<usize>) -> Result<MatrixChunk> + Send + 'a,
 {

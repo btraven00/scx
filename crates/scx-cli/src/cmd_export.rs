@@ -36,7 +36,7 @@ pub async fn run_export(args: ExportArgs) -> anyhow::Result<()> {
             args.output
         ),
     };
-    let mut reader = scx_core::open(&args.input, &opts).await?;
+    let mut reader = crate::open(&args.input, &opts).await?;
 
     let mut df = build_dataframe(&mut *reader, &args.slot).await?;
 

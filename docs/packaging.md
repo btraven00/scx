@@ -76,18 +76,18 @@ The parts are generated, not committed.
 
 ## scx-core comes from crates.io
 
-`r/picklerick/src/rust/Cargo.toml` depends on the published `scx-core`
-(`scx-core = "X.Y.Z"`), not a path dep, a git rev or an in-tree copy. The R
-package builds outside the cargo workspace, and R-universe and Bioconductor ship
-only the package directory, so a path dep to `crates/scx-core` would not resolve
-there.
+`r/picklerick/src/rust/Cargo.toml` depends on the published `scx-core` and
+`scx-bixverse` (`scx-core = "X.Y.Z"`), not a path dep, a git rev or an in-tree
+copy. The R package builds outside the cargo workspace, and R-universe and
+Bioconductor ship only the package directory, so a path dep to `crates/scx-core`
+would not resolve there.
 
 - **The version moves with the release.** The line carries an
   `x-release-please-version` marker, so the release PR bumps it with the rest of
   the linked scx group.
 - **CI and conda build against the in-tree crate.** `r.yml` and the
-  `r-picklerick` conda recipe add `[patch.crates-io] scx-core = { path = ... }`
-  to cargo's config. So `main` is tested against `main`, and a release's conda
+  `r-picklerick` conda recipe add `[patch.crates-io]` paths for both to
+  cargo's config. So `main` is tested against `main`, and a release's conda
   package doesn't wait for `cargo publish`. r.yml fails if the patch isn't
   applied, which happens when the in-tree version stops matching the requirement.
 - **The committed `Cargo.lock` is required.** The R crate must not depend on
@@ -98,4 +98,5 @@ there.
 - There is **no** vendored `r/picklerick/src/rust/scx-core` copy and **no**
   `sync-scx-core.sh`. Don't reintroduce them.
 - To build locally against an unreleased scx-core, add the same patch for one
-  command: `cargo --config 'patch.crates-io.scx-core.path="/path/to/scx/crates/scx-core"' ...`.
+  command: `cargo --config 'patch.crates-io.scx-core.path="/path/to/scx/crates/scx-core"' ...`,
+  and likewise for `scx-bixverse`.

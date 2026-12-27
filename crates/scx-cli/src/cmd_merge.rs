@@ -69,6 +69,7 @@ pub async fn run_merge(args: MergeArgs) -> anyhow::Result<()> {
         build_from_flags(&args)?
     };
     mgr.allow_nonreproducible = args.allow_nonreproducible;
+    mgr.open = |input, opts| Box::pin(crate::open(input, opts));
 
     mgr.run().await.map_err(|e| anyhow::anyhow!("{e}"))?;
     eprintln!("merge complete");

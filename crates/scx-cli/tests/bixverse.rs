@@ -67,6 +67,42 @@ fn inspects_and_converts_a_store() {
         })
         .sum();
     assert_eq!(total, 15.0);
+
+    // concat and merge open their inputs inside scx-core.
+    let (h5ad, store) = (h5ad.to_str().unwrap(), dir.path().to_str().unwrap());
+    let both = dir.path().join("both.h5ad");
+    let out = scx(&["concat", h5ad, store, "-o", both.to_str().unwrap()]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(H5AdReader::open(&both, 100).unwrap().shape(), (6, 4));
+
+    std::fs::write(
+        dir.path().join("obs.tsv"),
+        "cell_id\tdonor\na\tx\nb\tx\nc\ty\n",
+    )
+    .unwrap();
+    let merged = dir.path().join("merged.h5ad");
+    let patch = format!("{}:obs/donor", bin.to_str().unwrap());
+    let merged_path = merged.to_str().unwrap();
+    let out = scx(&[
+        "merge",
+        "--base",
+        h5ad,
+        "--patch",
+        &patch,
+        "--output",
+        merged_path,
+    ]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let obs = futures::executor::block_on(H5AdReader::open(&merged, 100).unwrap().obs()).unwrap();
+    assert!(obs.columns.iter().any(|c| c.name == "donor"));
 }
 
 #[cfg(not(feature = "bixverse"))]

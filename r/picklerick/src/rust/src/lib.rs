@@ -287,7 +287,7 @@ async fn open_reader(
              gene-axis options (n_vars / genes) that only the scx CLI exposes"
         );
     }
-    let reader = scx_core::open(input, opts).await?;
+    let reader = scx_bixverse::open(input, opts).await?;
     Ok((reader, fmt.display_name()))
 }
 

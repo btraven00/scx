@@ -21,14 +21,15 @@ visium-hd = ["scx-core/visium-hd"]
 zarr = ["scx-core/zarr"]
 # bixverse binary sparse stores (v4 and v5) as convert/inspect input; the
 # parquet variant also reads obs.parquet / var.parquet sidecars.
-bixverse = ["scx-core/bixverse"]
-bixverse-parquet = ["bixverse", "scx-core/bixverse-parquet"]
+bixverse = ["dep:scx-bixverse"]
+bixverse-parquet = ["bixverse", "scx-bixverse/parquet"]
 # Network-backed input (Parquet over object_store). Forwards to scx-core/net and
 # pulls a tokio runtime so cloud readers get a real reactor at the CLI entry point.
-net = ["scx-core/net", "dep:tokio"]
+net = ["scx-core/net", "scx-bixverse?/net", "dep:tokio"]
 
 [dependencies]
 scx-core = { path = "../scx-core", version = "0.6.2", default-features = false }
+scx-bixverse = { path = "../scx-bixverse", version = "0.6.2", default-features = false, optional = true }
 # Runtime constructed in main() only under the `net` feature.
 tokio = { version = "1", features = ["rt-multi-thread"], optional = true }
 anyhow = "1"

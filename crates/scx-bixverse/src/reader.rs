@@ -3,7 +3,7 @@
 //!
 //! A store is a cell-major `counts_cells.bin`. bixverse keeps obs and var in
 //! DuckDB, not in the `.bin`, so they are read from a sidecar next to it:
-//! `obs`/`var` as `.parquet` (feature `bixverse-parquet`, lossless), else
+//! `obs`/`var` as `.parquet` (feature `parquet`, lossless), else
 //! `.tsv.gz`, else `.tsv`. The first column is the index. Without a sidecar the
 //! index is synthetic (`cell_{i}`, and `gene_{i}`, `peak_{i}`, ... by the
 //! store's feature kind).
@@ -24,10 +24,10 @@ use bixverse_sc_data::store::reader::{ParallelSparseReader, SingleCellReading};
 use bixverse_sc_data::store::v5::FeatureKind;
 use flate2::read::MultiGzDecoder;
 
-use crate::dtype::{DataType, TypedVec};
-use crate::error::{Result, ScxError};
-use crate::ir::{Column, ColumnData, MatrixChunk, ObsTable, SparseMatrixCSR, VarTable};
-use crate::stream::{row_chunks, ChunkStream, DatasetReader};
+use scx_core::dtype::{DataType, TypedVec};
+use scx_core::error::{Result, ScxError};
+use scx_core::ir::{Column, ColumnData, MatrixChunk, ObsTable, SparseMatrixCSR, VarTable};
+use scx_core::stream::{row_chunks, ChunkStream, DatasetReader};
 
 /// Name of the cell-major store inside a store directory.
 const CELLS_BIN: &str = "counts_cells.bin";
@@ -106,7 +106,7 @@ impl BixverseReader {
 
     /// The sidecar table `stem` ("obs" or "var"), if one exists.
     fn sidecar(&self, stem: &str) -> Result<Option<Table>> {
-        #[cfg(feature = "bixverse-parquet")]
+        #[cfg(feature = "parquet")]
         {
             let p = self.dir.join(format!("{stem}.parquet"));
             if p.is_file() {
@@ -278,7 +278,7 @@ fn infer_column(name: &str, values: Vec<String>) -> Column {
                 codes,
                 levels,
                 ordered: false,
-                level_type: crate::ir::LevelType::Str,
+                level_type: scx_core::ir::LevelType::Str,
             }
         } else {
             ColumnData::String(values.iter().map(|v| (*v).clone()).collect())
@@ -327,7 +327,7 @@ fn read_tsv_table(path: &Path) -> Result<Table> {
     Ok(Table { index, columns })
 }
 
-#[cfg(feature = "bixverse-parquet")]
+#[cfg(feature = "parquet")]
 fn read_parquet_table(path: &Path) -> Result<Table> {
     use arrow::array::{
         Array, ArrayRef, AsArray, BooleanArray, Float64Array, Int32Array, Int64Array, StringArray,
@@ -415,7 +415,7 @@ fn read_parquet_table(path: &Path) -> Result<Table> {
                     codes,
                     levels,
                     ordered: false,
-                    level_type: crate::ir::LevelType::Str,
+                    level_type: scx_core::ir::LevelType::Str,
                 }
             }
             _ => ColumnData::String(

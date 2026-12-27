@@ -160,6 +160,8 @@ pub struct SlotPatchManager {
     /// Merge into a file whose groups carry HDF5 timestamps (h5py/anndata
     /// output), accepting that the result differs on every run.
     pub allow_nonreproducible: bool,
+    /// Opens each patch source.
+    pub open: crate::OpenFn,
 }
 
 /// Obs/var axis metadata loaded from the base file before patching.
@@ -179,6 +181,7 @@ impl SlotPatchManager {
             tags: HashMap::new(),
             chunk_size: 5000,
             allow_nonreproducible: false,
+            open: crate::factory::open_boxed,
         }
     }
 
@@ -247,6 +250,7 @@ impl SlotPatchManager {
             &base_meta,
             &mut prov,
             chunk_size,
+            self.open,
         )
         .await?;
 
@@ -276,6 +280,7 @@ impl SlotPatchManager {
             &base_meta,
             &mut prov,
             chunk_size,
+            self.open,
         )
         .await?;
 
@@ -346,6 +351,7 @@ async fn apply_patches(
     base_meta: &BaseMeta,
     prov: &mut SlotProvenance,
     chunk_size: usize,
+    open: crate::OpenFn,
 ) -> Result<()> {
     for patch in patches.iter_mut() {
         let sha256 = match &patch.source_sha256 {
@@ -364,7 +370,7 @@ async fn apply_patches(
                 patch.source.display()
             ))
         })?;
-        let mut reader = crate::open(source, &crate::OpenOptions::new(chunk_size)).await?;
+        let mut reader = open(source, &crate::OpenOptions::new(chunk_size)).await?;
         let conflict = patch.conflict;
         let source_str = patch.source.to_string_lossy().into_owned();
 

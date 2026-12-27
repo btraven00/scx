@@ -47,12 +47,12 @@ fi
 scx --version
 
 echo "==> R package"
-# Build against the checked-out scx-core rather than the crates.io release
+# Build against the checked-out scx crates rather than the crates.io releases
 # r/picklerick names, as r.yml does. The .cargo directory is git-ignored.
 cargo_cfg=r/picklerick/.cargo/config.toml
 if [ ! -f "$cargo_cfg" ]; then
   mkdir -p "$(dirname "$cargo_cfg")"
-  printf '[patch.crates-io]\nscx-core = { path = "%s/crates/scx-core" }\n' "$root" > "$cargo_cfg"
+  printf '[patch.crates-io]\nscx-core = { path = "%s/crates/scx-core" }\nscx-bixverse = { path = "%s/crates/scx-bixverse" }\n' "$root" "$root" > "$cargo_cfg"
 fi
 # src/Makevars builds into ./rust/target; share CARGO_TARGET_DIR instead.
 r_target=r/picklerick/src/rust/target

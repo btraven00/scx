@@ -1,5 +1,3 @@
-#![cfg(feature = "bixverse")]
-
 use std::io::Write;
 use std::path::Path;
 
@@ -9,7 +7,7 @@ use bixverse_sc_data::store::writer::CellGeneSparseWriter;
 use flate2::write::GzEncoder;
 use flate2::Compression;
 use futures::{executor::block_on, StreamExt};
-use scx_core::bixverse::{BixverseLayer, BixverseReader};
+use scx_bixverse::{BixverseLayer, BixverseReader};
 use scx_core::detect::{detect, Format};
 use scx_core::dtype::{DataType, TypedVec};
 use scx_core::ir::ColumnData;
@@ -154,14 +152,14 @@ fn reads_the_first_layer_and_names_features_by_kind() {
 }
 
 #[test]
-fn factory_opens_the_raw_and_the_norm_layer() {
+fn open_reads_the_raw_and_the_norm_layer() {
     let dir = TempDir::new().unwrap();
     let bin = dir.path().join("counts_cells.bin");
     write_store(&bin);
     let path = bin.to_str().unwrap();
     let (e_indptr, e_indices, e_data) = expected_csr();
 
-    let mut raw = block_on(scx_core::open(path, &OpenOptions::new(10))).unwrap();
+    let mut raw = block_on(scx_bixverse::open(path, &OpenOptions::new(10))).unwrap();
     assert_eq!(raw.dtype(), DataType::F32);
     let (indptr, indices, data, _) = read_x(raw.as_mut());
     assert_eq!(
@@ -171,7 +169,7 @@ fn factory_opens_the_raw_and_the_norm_layer() {
 
     let mut opts = OpenOptions::new(10);
     opts.layer = Some("norm".into());
-    let mut norm = block_on(scx_core::open(path, &opts)).unwrap();
+    let mut norm = block_on(scx_bixverse::open(path, &opts)).unwrap();
     let (indptr, indices, data, _) = read_x(norm.as_mut());
     assert_eq!((indptr, indices), (e_indptr, e_indices));
     // ln1p(x / library size * 1e4), in f32.
@@ -315,7 +313,7 @@ fn rejects_a_gene_based_store() {
     assert!(BixverseReader::open(dir.path().join("missing.bin"), 10, BixverseLayer::Raw).is_err());
 }
 
-#[cfg(feature = "bixverse-parquet")]
+#[cfg(feature = "parquet")]
 #[test]
 fn parquet_sidecar_matches_the_tsv_sidecar() {
     use arrow::array::{

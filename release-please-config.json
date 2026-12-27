@@ -16,6 +16,10 @@
         }
       ]
     },
+    "crates/scx-bixverse": {
+      "release-type": "rust",
+      "package-name": "scx-bixverse"
+    },
     "crates/scx-cli": {
       "release-type": "rust",
       "package-name": "scx-cli"
@@ -33,6 +37,7 @@
       "groupName": "scx",
       "components": [
         "scx-core",
+        "scx-bixverse",
         "scx-cli",
         "picklerick"
       ]

@@ -187,7 +187,7 @@ hdf5-metno-sys's dlopen version check (`src/rust/hdf5_version_shim.c`).
 x-release-please-version`). It does not use a path dep, a git rev or an
 in-tree copy, and there is no `sync-scx-core.sh`; do not reintroduce them.
 release-please bumps the version in the release PR. r.yml and the conda
-recipe patch it to `crates/scx-core` through `[patch.crates-io]` in cargo's
+recipe patch it (and `scx-bixverse`) to `crates/` through `[patch.crates-io]` in cargo's
 config, so CI always builds R against the checkout. The committed
 `r/picklerick/src/rust/Cargo.lock` is required. The R crate must not add its
 own `ndarray` dependency: a second ndarray version makes hdf5-metno resolve

@@ -7,7 +7,7 @@
    the release PR. Explain any flagged regression in the PR, or fix it first.
 2. Merge the release PR (below). This tags the release and starts the conda
    and wheel builds.
-3. Publish the crates: `scx-core`, then `scx-cli`.
+3. Publish the crates: `scx-core`, `scx-bixverse`, then `scx-cli`.
 4. Refresh the R package's lockfile, and commit it.
 5. Upload the wheels to PyPI.
 
@@ -83,12 +83,13 @@ python3 bench/release/release_bench.py run --scx /path/to/scx-0.5.0 --no-criteri
 ## Publishing the crates
 
 From a checkout of the release tag, with a crates.io token
-(`cargo login`). Publish `scx-core` first, because `scx-cli` depends on it by
-version:
+(`cargo login`). The order matters, because each crate depends on the ones
+before it by version:
 
 ```sh
 git checkout --detach scx-cli-vX.Y.Z
 cargo publish -p scx-core
+cargo publish -p scx-bixverse
 cargo publish -p scx-cli
 ```
 
@@ -98,29 +99,30 @@ crates.io never accepts the same version twice. A broken release gets
 ## The R package and scx-core
 
 `r/picklerick/src/rust` is its own crate, outside the cargo workspace. It
-depends on scx-core from crates.io:
+depends on scx-core and scx-bixverse from crates.io:
 
 ```toml
-scx-core    = "X.Y.Z" # x-release-please-version
+scx-core     = "X.Y.Z" # x-release-please-version
+scx-bixverse = "X.Y.Z" # x-release-please-version
 ```
 
-The marker comment lets the release PR bump this requirement with the other
-versions; don't edit it by hand. The package's own `Version` in
+The marker comments let the release PR bump these requirements with the other
+versions; don't edit them by hand. The package's own `Version` in
 `r/picklerick/DESCRIPTION` moves the same way. DESCRIPTION has no comments, so
 the markers are the two `Config/release-please/*` fields around it.
 
-Which scx-core a build uses depends on where it runs:
+Which versions a build uses depends on where it runs:
 
-| Build | scx-core |
+| Build | scx-core and scx-bixverse |
 |---|---|
-| `r.yml` (PRs and `main`) | the checkout's `crates/scx-core`, patched in |
-| conda `r-picklerick` (edge and releases) | the tagged tree's `crates/scx-core`, patched in |
+| `r.yml` (PRs and `main`) | the checkout's `crates/`, patched in |
+| conda `r-picklerick` (edge and releases) | the tagged tree's `crates/`, patched in |
 | R-universe, Bioconductor, `R CMD INSTALL` outside CI | crates.io, at the version in `Cargo.lock` |
 
-CI and conda add `[patch.crates-io] scx-core = { path = ... }` to cargo's
-config, so R is tested against `main`, and r.yml runs on every change to
-`crates/scx-core`. Neither needs the release on crates.io. r.yml fails if the
-patch isn't applied. That happens when the in-tree scx-core version no longer
+CI and conda add `[patch.crates-io]` paths for both crates to cargo's config,
+so R is tested against `main`, and r.yml runs on every change to
+`crates/scx-core` or `crates/scx-bixverse`. Neither needs the release on
+crates.io. r.yml fails if the patch isn't applied. That happens when the in-tree scx-core version no longer
 matches the requirement, for example after a manual edit to either version.
 
 Builds outside the repo use the committed `Cargo.lock`. It still names the
@@ -128,7 +130,7 @@ previous scx-core after a release PR bumps the requirement, so refresh it once
 the crate is on crates.io (checklist step 3):
 
 ```sh
-cargo update -p scx-core --manifest-path r/picklerick/src/rust/Cargo.toml
+cargo update -p scx-core -p scx-bixverse --manifest-path r/picklerick/src/rust/Cargo.toml
 git commit -m "chore(r): lock scx-core X.Y.Z" r/picklerick/src/rust/Cargo.lock
 ```
 
@@ -138,7 +140,7 @@ gitignored and kept out of the R build):
 
 ```sh
 mkdir -p r/picklerick/.cargo
-printf '[patch.crates-io]\nscx-core = { path = "%s/crates/scx-core" }\n' "$PWD" \
+printf '[patch.crates-io]\nscx-core = { path = "%s/crates/scx-core" }\nscx-bixverse = { path = "%s/crates/scx-bixverse" }\n' "$PWD" "$PWD" \
   > r/picklerick/.cargo/config.toml
 R CMD INSTALL r/picklerick
 ```

@@ -51,7 +51,7 @@ pub unsafe extern "C" fn scx_open(path: *const c_char, chunk_size: usize) -> *mu
         }
     };
     let opts = scx_core::OpenOptions::new(chunk_size);
-    let mut reader = match block_on(scx_core::open(path, &opts)) {
+    let mut reader = match block_on(scx_bixverse::open(path, &opts)) {
         Ok(r) => r,
         Err(e) => {
             set_error(e);
@@ -186,7 +186,7 @@ pub unsafe extern "C" fn scx_close(h: *mut ScxStream) {
 pub unsafe extern "C" fn scx_names(path: *const c_char, which: i32) -> *mut c_char {
     let run = || -> Result<CString, String> {
         let path = CStr::from_ptr(path).to_str().map_err(|e| e.to_string())?;
-        let mut reader = block_on(scx_core::open(path, &scx_core::OpenOptions::new(1)))
+        let mut reader = block_on(scx_bixverse::open(path, &scx_core::OpenOptions::new(1)))
             .map_err(|e| e.to_string())?;
         // ponytail: obs()/var() read the whole metadata table to get its index;
         // add an index-only reader to scx-core if a wide obs ever makes this slow.

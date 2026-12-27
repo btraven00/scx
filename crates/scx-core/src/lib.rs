@@ -10,8 +10,6 @@
 compile_error!("scx-core assumes a little-endian target");
 
 pub mod api;
-#[cfg(feature = "bixverse")]
-pub mod bixverse;
 pub mod bpcells;
 pub mod concat;
 pub mod detect;
@@ -19,7 +17,7 @@ pub mod diff;
 pub mod dtype;
 pub mod error;
 mod factory;
-pub use factory::{open, OpenOptions};
+pub use factory::{open, OpenFn, OpenFuture, OpenOptions};
 pub mod h5;
 pub mod h5_chunk;
 mod h5_json;
