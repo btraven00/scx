@@ -43,7 +43,7 @@ pub enum Format {
     /// R serialization stream (`saveRDS` / `save`) holding a Seurat object
     /// or a SummarizedExperiment (SingleCellExperiment, SpatialExperiment).
     Rds,
-    /// bixverse binary sparse store (file versions 3 and 4).
+    /// bixverse binary sparse store (any file version).
     Bixverse,
     /// Valid HDF5 file with no recognized single-cell format fingerprint.
     PlainH5,

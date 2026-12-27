@@ -3,7 +3,9 @@
 use std::io::Write;
 use std::path::Path;
 
-use bixverse_sc_data::data_io::{CellGeneSparseWriter, CsrCellChunk};
+use bixverse_sc_data::store::chunk::CsrCellChunk;
+use bixverse_sc_data::store::v5::{FeatureKind, NormKind};
+use bixverse_sc_data::store::writer::CellGeneSparseWriter;
 use flate2::write::GzEncoder;
 use flate2::Compression;
 use futures::{executor::block_on, StreamExt};
@@ -25,25 +27,36 @@ const DENSE: [[u32; N_VARS]; 4] = [
     [0, 0, 0, 9, 0],
 ];
 
-fn write_store(path: &Path, v3: bool) {
-    let n = DENSE.len();
-    let mut w = if v3 {
-        CellGeneSparseWriter::new_v3(path, true, n, N_VARS, 1e4)
-    } else {
-        CellGeneSparseWriter::new(path, true, n, N_VARS, 1e4)
-    }
-    .unwrap();
+fn new_writer(path: &Path, version: u32) -> CellGeneSparseWriter {
+    let new = match version {
+        3 => CellGeneSparseWriter::new_v3,
+        4 => CellGeneSparseWriter::new_v4,
+        _ => CellGeneSparseWriter::new,
+    };
+    new(path, true, DENSE.len(), N_VARS, 1e4).unwrap()
+}
+
+/// Column indices and values of one row of [`DENSE`].
+fn sparse_row(row: &[u32; N_VARS]) -> (Vec<u32>, Vec<u32>) {
+    row.iter()
+        .enumerate()
+        .filter(|(_, &v)| v > 0)
+        .map(|(j, &v)| (j as u32, v))
+        .unzip()
+}
+
+fn write_store_version(path: &Path, version: u32) {
+    let mut w = new_writer(path, version);
     for (i, row) in DENSE.iter().enumerate() {
-        let (idx, data): (Vec<u32>, Vec<u32>) = row
-            .iter()
-            .enumerate()
-            .filter(|(_, &v)| v > 0)
-            .map(|(j, &v)| (j as u32, v))
-            .unzip();
+        let (idx, data) = sparse_row(row);
         w.write_cell_chunk(CsrCellChunk::from_data(&data, &idx, i, 1e4, true))
             .unwrap();
     }
     w.finalise().unwrap();
+}
+
+fn write_store(path: &Path) {
+    write_store_version(path, 5);
 }
 
 fn expected_csr() -> (Vec<u64>, Vec<u32>, Vec<f32>) {
@@ -87,30 +100,64 @@ fn write_gz(path: &Path, text: &str) {
 }
 
 #[test]
-fn streams_v3_and_v4_stores_as_the_source_matrix() {
+fn streams_v4_and_v5_stores_as_the_source_matrix() {
     let dir = TempDir::new().unwrap();
-    for v3 in [true, false] {
-        let bin = dir
-            .path()
-            .join(format!("cells_v{}.bin", if v3 { 3 } else { 4 }));
-        write_store(&bin, v3);
+    for version in [4, 5] {
+        let bin = dir.path().join(format!("cells_v{version}.bin"));
+        write_store_version(&bin, version);
 
         let mut reader = BixverseReader::open(&bin, 3, BixverseLayer::Raw).unwrap();
         assert_eq!(reader.shape(), (DENSE.len(), N_VARS));
         let (indptr, indices, data, n_chunks) = read_x(&mut reader);
         let (e_indptr, e_indices, e_data) = expected_csr();
         assert_eq!(n_chunks, 2, "4 cells at chunk size 3");
-        assert_eq!(indptr, e_indptr, "v3: {v3}");
-        assert_eq!(indices, e_indices, "v3: {v3}");
-        assert_eq!(data, e_data, "v3: {v3}");
+        assert_eq!(indptr, e_indptr, "v{version}");
+        assert_eq!(indices, e_indices, "v{version}");
+        assert_eq!(data, e_data, "v{version}");
     }
+}
+
+#[test]
+fn a_v3_store_is_an_error_naming_the_upgrade() {
+    let dir = TempDir::new().unwrap();
+    let bin = dir.path().join("counts_cells.bin");
+    write_store_version(&bin, 3);
+    let err = BixverseReader::open(&bin, 10, BixverseLayer::Raw)
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(err.contains("upgrade_store_to_v5"), "{err}");
+}
+
+#[test]
+fn reads_the_first_layer_and_names_features_by_kind() {
+    let dir = TempDir::new().unwrap();
+    let bin = dir.path().join("counts_cells.bin");
+    let mut w = new_writer(&bin, 5)
+        .with_kinds(FeatureKind::Peak, NormKind::LogCpm)
+        .unwrap()
+        .with_layers(2)
+        .unwrap();
+    for (i, row) in DENSE.iter().enumerate() {
+        let (idx, data) = sparse_row(row);
+        let second = vec![1; data.len()];
+        w.write_cell_layers(i, &idx, &[&data, &second], true)
+            .unwrap();
+    }
+    w.finalise().unwrap();
+
+    let mut reader = BixverseReader::open(&bin, 10, BixverseLayer::Raw).unwrap();
+    let (_, _, data, _) = read_x(&mut reader);
+    assert_eq!(data, expected_csr().2);
+    let var = block_on(reader.var()).unwrap();
+    assert_eq!(var.index[0], "peak_0");
 }
 
 #[test]
 fn factory_opens_the_raw_and_the_norm_layer() {
     let dir = TempDir::new().unwrap();
     let bin = dir.path().join("counts_cells.bin");
-    write_store(&bin, false);
+    write_store(&bin);
     let path = bin.to_str().unwrap();
     let (e_indptr, e_indices, e_data) = expected_csr();
 
@@ -127,7 +174,7 @@ fn factory_opens_the_raw_and_the_norm_layer() {
     let mut norm = block_on(scx_core::open(path, &opts)).unwrap();
     let (indptr, indices, data, _) = read_x(norm.as_mut());
     assert_eq!((indptr, indices), (e_indptr, e_indices));
-    // ln1p(x / library size * 1e4), stored as f16.
+    // ln1p(x / library size * 1e4), in f32.
     let expected = DENSE.iter().flat_map(|row| {
         let sum: u32 = row.iter().sum();
         row.iter()
@@ -135,7 +182,7 @@ fn factory_opens_the_raw_and_the_norm_layer() {
             .map(move |&v| (v as f32 / sum as f32 * 1e4).ln_1p())
     });
     for (got, want) in data.iter().zip(expected) {
-        assert!((got - want).abs() < 1e-2, "{got} vs {want}");
+        assert!((got - want).abs() < 1e-5, "{got} vs {want}");
     }
 }
 
@@ -143,7 +190,7 @@ fn factory_opens_the_raw_and_the_norm_layer() {
 fn detects_a_store_by_file_and_by_directory() {
     let dir = TempDir::new().unwrap();
     let bin = dir.path().join("counts_cells.bin");
-    write_store(&bin, false);
+    write_store(&bin);
     assert_eq!(detect(&bin), Some(Format::Bixverse));
     assert_eq!(detect(dir.path()), Some(Format::Bixverse));
 
@@ -155,7 +202,7 @@ fn detects_a_store_by_file_and_by_directory() {
 fn missing_sidecar_gives_a_synthetic_index() {
     let dir = TempDir::new().unwrap();
     let bin = dir.path().join("counts_cells.bin");
-    write_store(&bin, false);
+    write_store(&bin);
 
     let mut reader = BixverseReader::open(&bin, 10, BixverseLayer::Raw).unwrap();
     let obs = block_on(reader.obs()).unwrap();
@@ -169,7 +216,7 @@ fn missing_sidecar_gives_a_synthetic_index() {
 fn tsv_gz_sidecar_is_typed() {
     let dir = TempDir::new().unwrap();
     let bin = dir.path().join("counts_cells.bin");
-    write_store(&bin, false);
+    write_store(&bin);
     write_gz(
         &dir.path().join("obs.tsv.gz"),
         "cell_id\tn_umi\tscore\tkeep\tcluster\tnote\n\
@@ -200,7 +247,7 @@ fn tsv_gz_sidecar_is_typed() {
 fn plain_tsv_sidecar_keeps_int64_and_rejects_ragged_rows() {
     let dir = TempDir::new().unwrap();
     let bin = dir.path().join("counts_cells.bin");
-    write_store(&bin, false);
+    write_store(&bin);
     std::fs::write(
         dir.path().join("var.tsv"),
         "gene_id\tid\ng0\t3000000000\ng1\t1\ng2\t2\ng3\t3\ng4\t4\n",
@@ -219,7 +266,7 @@ fn plain_tsv_sidecar_keeps_int64_and_rejects_ragged_rows() {
 fn tsv_row_with_extra_fields_is_rejected() {
     let dir = TempDir::new().unwrap();
     let bin = dir.path().join("counts_cells.bin");
-    write_store(&bin, false);
+    write_store(&bin);
     write_gz(
         &dir.path().join("obs.tsv.gz"),
         "cell_id\tx\na\t1\tEXTRA\nb\t2\nc\t3\nd\t4\n",
@@ -232,7 +279,7 @@ fn tsv_row_with_extra_fields_is_rejected() {
 fn crlf_tsv_sidecar_types_the_last_column() {
     let dir = TempDir::new().unwrap();
     let bin = dir.path().join("counts_cells.bin");
-    write_store(&bin, false);
+    write_store(&bin);
     std::fs::write(
         dir.path().join("obs.tsv"),
         "cell_id\tn_umi\r\na\t1\r\nb\t2\r\nc\t3\r\nd\t4\r\n",
@@ -249,7 +296,7 @@ fn crlf_tsv_sidecar_types_the_last_column() {
 fn sidecar_row_count_must_match_the_store() {
     let dir = TempDir::new().unwrap();
     let bin = dir.path().join("counts_cells.bin");
-    write_store(&bin, false);
+    write_store(&bin);
     write_gz(&dir.path().join("obs.tsv.gz"), "cell_id\tx\na\t1\n");
 
     let mut reader = BixverseReader::open(&bin, 10, BixverseLayer::Raw).unwrap();
@@ -282,7 +329,7 @@ fn parquet_sidecar_matches_the_tsv_sidecar() {
 
     let dir = TempDir::new().unwrap();
     let bin = dir.path().join("counts_cells.bin");
-    write_store(&bin, false);
+    write_store(&bin);
 
     let cols: Vec<(&str, ArrayRef)> = vec![
         (

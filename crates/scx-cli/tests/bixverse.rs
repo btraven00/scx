@@ -13,7 +13,8 @@ fn scx(args: &[&str]) -> Output {
 #[cfg(feature = "bixverse")]
 #[test]
 fn inspects_and_converts_a_store() {
-    use bixverse_sc_data::data_io::{CellGeneSparseWriter, CsrCellChunk};
+    use bixverse_sc_data::store::chunk::CsrCellChunk;
+    use bixverse_sc_data::store::writer::CellGeneSparseWriter;
     use futures::StreamExt;
     use scx_core::dtype::TypedVec;
     use scx_core::h5ad::H5AdReader;

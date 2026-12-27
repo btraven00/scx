@@ -1,10 +1,12 @@
-//! Reader for bixverse binary sparse stores (file versions 3 and 4).
+//! Reader for bixverse binary sparse stores (file versions 4 and 5).
+//! A v3 store is an error naming `upgrade_store_to_v5`, which converts it.
 //!
 //! A store is a cell-major `counts_cells.bin`. bixverse keeps obs and var in
 //! DuckDB, not in the `.bin`, so they are read from a sidecar next to it:
 //! `obs`/`var` as `.parquet` (feature `bixverse-parquet`, lossless), else
 //! `.tsv.gz`, else `.tsv`. The first column is the index. Without a sidecar the
-//! index is synthetic (`cell_{i}`, `gene_{i}`).
+//! index is synthetic (`cell_{i}`, and `gene_{i}`, `peak_{i}`, ... by the
+//! store's feature kind).
 //!
 //! TSV columns are typed by inference: integer, float, boolean (`TRUE`/`FALSE`),
 //! else string, with a string column that repeats a value read as categorical.
@@ -17,7 +19,9 @@ use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
-use bixverse_sc_data::data_io::{DataLayerReturn, ParallelSparseReader, SingleCellReading};
+use bixverse_sc_data::store::chunk::DataLayerReturn;
+use bixverse_sc_data::store::reader::{ParallelSparseReader, SingleCellReading};
+use bixverse_sc_data::store::v5::FeatureKind;
 use flate2::read::MultiGzDecoder;
 
 use crate::dtype::{DataType, TypedVec};
@@ -33,7 +37,7 @@ const CELLS_BIN: &str = "counts_cells.bin";
 pub enum BixverseLayer {
     /// Raw counts.
     Raw,
-    /// The stored normalised layer. Lossy (f16 in v3).
+    /// The normalised layer (f32), which the store derives from the raw counts.
     Norm,
 }
 
@@ -49,6 +53,18 @@ pub struct BixverseReader {
 
 fn store_err(e: impl std::fmt::Display) -> ScxError {
     ScxError::InvalidFormat(format!("bixverse store: {e}"))
+}
+
+/// Prefix of the synthetic var index.
+fn feature_prefix(kind: FeatureKind) -> &'static str {
+    match kind {
+        FeatureKind::Gene | FeatureKind::GeneActivity => "gene",
+        FeatureKind::Peak => "peak",
+        FeatureKind::Tile => "tile",
+        FeatureKind::Snp => "snp",
+        FeatureKind::Protein => "protein",
+        FeatureKind::Unknown(_) => "feature",
+    }
 }
 
 impl BixverseReader {
@@ -70,10 +86,17 @@ impl BixverseReader {
                 bin.display()
             )));
         }
-        let header = reader.get_header();
+        if reader.n_layers() > 1 {
+            tracing::warn!(
+                "'{}' has {} raw layers; only the first is read",
+                bin.display(),
+                reader.n_layers()
+            );
+        }
+        let dims = reader.dims();
         Ok(Self {
-            n_obs: header.total_cells,
-            n_vars: header.total_genes,
+            n_obs: dims.total_cells,
+            n_vars: dims.total_genes,
             dir: bin.parent().map(Path::to_path_buf).unwrap_or_default(),
             reader,
             layer,
@@ -140,7 +163,11 @@ impl DatasetReader for BixverseReader {
     }
 
     async fn var(&mut self) -> Result<VarTable> {
-        let Table { index, columns } = self.table("var", "gene", self.n_vars)?;
+        let Table { index, columns } = self.table(
+            "var",
+            feature_prefix(self.reader.feature_kind()),
+            self.n_vars,
+        )?;
         Ok(VarTable { index, columns })
     }
 
@@ -169,7 +196,7 @@ impl DatasetReader for BixverseReader {
                 nrows: cells.len(),
                 data: SparseMatrixCSR {
                     shape: (cells.len(), n_vars),
-                    indptr: csr.indptr.into_iter().map(u64::from).collect(),
+                    indptr: csr.indptr,
                     indices: csr.indices,
                     data: TypedVec::F32(data),
                 },
