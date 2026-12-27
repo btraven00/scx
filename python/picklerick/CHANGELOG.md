@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.7.0](https://github.com/btraven00/scx/compare/picklerick-v0.6.2...picklerick-v0.7.0) (2026-12-27)
+
+
+### Features
+
+* **core:** put Visium HD parquet positions behind a visium-hd feature ([2dc724d](https://github.com/btraven00/scx/commit/2dc724df50cfc910a1d0ec41765c392b24f307da))
+* **python:** feature_major is another name for gene_major in convert ([5e7d87c](https://github.com/btraven00/scx/commit/5e7d87c4b30373246437217f9173ec4032d9ea2d))
+
+
+### Bug Fixes
+
+* **picklerick:** bound the stream read-ahead in bytes ([64f1ad7](https://github.com/btraven00/scx/commit/64f1ad7acd1a75a17b518c31d10f48a8880482d1))
+
 ## [0.6.2](https://github.com/btraven00/scx/compare/picklerick-v0.6.1...picklerick-v0.6.2) (2026-11-12)
 
 
