@@ -1,5 +1,35 @@
 # Changelog
 
+## [0.7.0](https://github.com/btraven00/scx/compare/scx-core-v0.6.2...scx-core-v0.7.0) (2026-12-27)
+
+
+### Features
+
+* **core:** put Visium HD parquet positions behind a visium-hd feature ([2dc724d](https://github.com/btraven00/scx/commit/2dc724df50cfc910a1d0ec41765c392b24f307da))
+* **rds:** --object reads one object of a file that holds several ([18c0c8d](https://github.com/btraven00/scx/commit/18c0c8d27fe3995c5dd4cab09303ed798b249c59))
+* **zarr:** --shard-size sets the shard of written stores ([97c44bc](https://github.com/btraven00/scx/commit/97c44bcbe7faa0faab21c642150cf62dff90780c))
+* **zarr:** consolidate metadata into the root of written stores ([d6b99f8](https://github.com/btraven00/scx/commit/d6b99f834f4d610a68100de1312acf5146f9e360))
+* **zarr:** shard the data and indices arrays of written stores, as anndata does ([7959f61](https://github.com/btraven00/scx/commit/7959f6131c00852dca6413d001fba2aa89e54aa1))
+* **zarr:** write long obs, var and indptr arrays as one sharded file ([b8d7e90](https://github.com/btraven00/scx/commit/b8d7e90492d3f713ee1366c3946cb026cc6ea1c6))
+
+
+### Bug Fixes
+
+* **core:** keep a raw with more genes than X in h5ad and Zarr output ([54a1a05](https://github.com/btraven00/scx/commit/54a1a059e011c092d4575d52ebbccd4e95143da1))
+* **core:** keep sparse matrices in uns sparse ([f5579cd](https://github.com/btraven00/scx/commit/f5579cdcba2489b979ecf232fc878181240bc3b6))
+* **core:** open an AnnData that stores no X and no layers ([dd72cd7](https://github.com/btraven00/scx/commit/dd72cd73cfee6acbec6307ade68855bb7fe95824))
+* **core:** read gene-major (CSC) X by cell in R read_h5ad ([ed5911b](https://github.com/btraven00/scx/commit/ed5911b6b008e74dd53596d34c6fd00fdb40af6b))
+* **diff:** pair both raw and a counts layer with the other side's X ([527f496](https://github.com/btraven00/scx/commit/527f49670940d51d41dad44f41a28c0442d28064))
+* **h5ad:** read variable-length strings in pre-0.7 obs and var ([e177a23](https://github.com/btraven00/scx/commit/e177a23c0f0d4883dc8f3152b48f86d13b5c0246))
+* **h5seurat:** keep missing values of string columns ([4faaba5](https://github.com/btraven00/scx/commit/4faaba5aa2afd0b4fb0c22a41165c36829943672))
+* **h5seurat:** write and read obsp graphs untransposed ([d4fb2de](https://github.com/btraven00/scx/commit/d4fb2dedc03c7647d923ed5668100cdf5c1e32e3))
+* **rds:** read an SCTAssay like an Assay ([ca57dbf](https://github.com/btraven00/scx/commit/ca57dbfb66cb669fc16459c84007e66886f9b5fd))
+
+
+### Performance Improvements
+
+* **core:** read a chunk index's leaves ahead of the cold walk ([cf97b3e](https://github.com/btraven00/scx/commit/cf97b3e73c809f6b4fd7c9714981393a23a338ad))
+
 ## [0.6.2](https://github.com/btraven00/scx/compare/scx-core-v0.6.1...scx-core-v0.6.2) (2026-11-12)
 
 
