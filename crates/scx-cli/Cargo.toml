@@ -53,4 +53,4 @@ flate2 = "1"
 arrow = "59"
 parquet = "59"
 # Write a bixverse store in the bixverse e2e test (gated by cfg(bixverse)).
-bixverse-sc-data = { version = "0.15.2", default-features = false }
+bixverse-sc-data = { version = "0.16.0", default-features = false }

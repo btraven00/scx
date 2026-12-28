@@ -23,7 +23,7 @@ scx-core = { path = "../scx-core", version = "0.6.2", default-features = false }
 async-trait = "0.1"
 # Reads the bixverse binary sparse store (file versions 4 and 5). No `h5`
 # feature: HDF5 comes from scx-core's hdf5-metno, never a second copy.
-bixverse-sc-data = { version = "0.15.2", default-features = false }
+bixverse-sc-data = { version = "0.16.0", default-features = false }
 flate2 = { version = "1", features = ["zlib-rs"] }
 tracing = "0.1"
 # Same pins as scx-core's `net`, so enabling both unifies.
