@@ -23,3 +23,6 @@ vendored-hdf5 = ["scx-core/vendored-hdf5"]
 scx-core = { path = "../scx-core", default-features = false, features = ["zarr", "visium-hd"] }
 scx-bixverse = { path = "../scx-bixverse", default-features = false }
 futures = "0.3"
+
+[dev-dependencies]
+tempfile = "3"

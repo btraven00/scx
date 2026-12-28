@@ -223,3 +223,103 @@ pub unsafe extern "C" fn scx_free_string(s: *mut c_char) {
         drop(CString::from_raw(s));
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TINY: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/fixtures/tiny/tiny_raw.h5ad"
+    );
+
+    fn c(s: &str) -> CString {
+        CString::new(s).unwrap()
+    }
+
+    fn last_error() -> String {
+        unsafe { CStr::from_ptr(scx_last_error()) }
+            .to_str()
+            .unwrap()
+            .to_string()
+    }
+
+    #[test]
+    fn streams_x_one_based_as_the_reader_gives_it() {
+        let mut reader = block_on(scx_core::open(TINY, &scx_core::OpenOptions::new(3))).unwrap();
+        let shape = reader.shape();
+        let chunks: Vec<MatrixChunk> = block_on(reader.x_stream().map(|c| c.unwrap()).collect());
+
+        unsafe {
+            let h = scx_open(c(TINY).as_ptr(), 3);
+            assert!(!h.is_null(), "{}", last_error());
+            let (mut n_obs, mut n_vars) = (0, 0);
+            scx_shape(h, &mut n_obs, &mut n_vars);
+            assert_eq!((n_obs, n_vars), shape);
+
+            let (mut offset, mut nrows, mut nnz) = (0, 0, 0);
+            for want in &chunks {
+                assert_eq!(scx_next(h, &mut offset, &mut nrows, &mut nnz), 1);
+                assert_eq!((offset, nrows), (want.row_offset, want.nrows));
+                let mut indptr = vec![0i32; nrows + 1];
+                let mut indices = vec![0i32; nnz];
+                let mut data = vec![0f32; nnz];
+                scx_copy(
+                    h,
+                    indptr.as_mut_ptr(),
+                    indices.as_mut_ptr(),
+                    data.as_mut_ptr(),
+                );
+                let csr = &want.data;
+                assert!(indptr
+                    .iter()
+                    .zip(&csr.indptr)
+                    .all(|(&got, &p)| got as u64 == p + 1));
+                assert!(indices
+                    .iter()
+                    .zip(&csr.indices)
+                    .all(|(&got, &i)| got as u32 == i + 1));
+                let TypedVec::F32(values) = &csr.data else {
+                    panic!("expected F32, got {:?}", csr.data);
+                };
+                assert_eq!(&data, values);
+            }
+            assert_eq!(scx_next(h, &mut offset, &mut nrows, &mut nnz), 0);
+            scx_close(h);
+        }
+    }
+
+    #[test]
+    fn names_are_the_obs_and_var_index() {
+        let mut reader = block_on(scx_core::open(TINY, &scx_core::OpenOptions::new(1))).unwrap();
+        let obs = block_on(reader.obs()).unwrap().index;
+        let var = block_on(reader.var()).unwrap().index;
+        for (which, want) in [(0, obs), (1, var)] {
+            unsafe {
+                let s = scx_names(c(TINY).as_ptr(), which);
+                assert!(!s.is_null(), "{}", last_error());
+                assert_eq!(CStr::from_ptr(s).to_str().unwrap(), want.join("\n"));
+                scx_free_string(s);
+            }
+        }
+        assert!(unsafe { scx_names(c(TINY).as_ptr(), 2) }.is_null());
+        assert!(last_error().contains("which must be 0"));
+    }
+
+    /// The error comes from the bixverse reader, not from scx-core, which has
+    /// none.
+    #[test]
+    fn a_broken_bixverse_store_is_an_error_from_its_reader() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("counts_cells.bin");
+        std::fs::write(&bin, b"SCRNASEQ").unwrap();
+        let path = c(bin.to_str().unwrap());
+
+        assert!(unsafe { scx_open(path.as_ptr(), 10) }.is_null());
+        let err = last_error();
+        assert!(err.contains("bixverse store: "), "{err}");
+        assert!(unsafe { scx_names(path.as_ptr(), 0) }.is_null());
+        let err = last_error();
+        assert!(err.contains("bixverse store: "), "{err}");
+    }
+}

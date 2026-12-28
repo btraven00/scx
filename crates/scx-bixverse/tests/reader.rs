@@ -152,6 +152,29 @@ fn reads_the_first_layer_and_names_features_by_kind() {
 }
 
 #[test]
+fn synthetic_var_names_follow_the_feature_kind() {
+    let dir = TempDir::new().unwrap();
+    let bin = dir.path().join("counts_cells.bin");
+    for (kind, first) in [
+        (FeatureKind::Gene, "gene_0"),
+        (FeatureKind::GeneActivity, "gene_0"),
+        (FeatureKind::Tile, "tile_0"),
+        (FeatureKind::Snp, "snp_0"),
+        (FeatureKind::Protein, "protein_0"),
+        (FeatureKind::Unknown(200), "feature_0"),
+    ] {
+        new_writer(&bin, 5)
+            .with_kinds(kind, NormKind::LogCpm)
+            .unwrap()
+            .finalise()
+            .unwrap();
+        let mut reader = BixverseReader::open(&bin, 10, BixverseLayer::Raw).unwrap();
+        let var = block_on(reader.var()).unwrap();
+        assert_eq!(var.index[0], first, "{kind:?}");
+    }
+}
+
+#[test]
 fn open_reads_the_raw_and_the_norm_layer() {
     let dir = TempDir::new().unwrap();
     let bin = dir.path().join("counts_cells.bin");
@@ -182,6 +205,55 @@ fn open_reads_the_raw_and_the_norm_layer() {
     for (got, want) in data.iter().zip(expected) {
         assert!((got - want).abs() < 1e-5, "{got} vs {want}");
     }
+}
+
+#[test]
+fn open_passes_on_the_reader_error_and_other_formats() {
+    let dir = TempDir::new().unwrap();
+    let bin = dir.path().join("counts_cells.bin");
+    write_store_version(&bin, 3);
+    let opts = OpenOptions::new(10);
+    let err = block_on(scx_bixverse::open(bin.to_str().unwrap(), &opts))
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(err.contains("upgrade_store_to_v5"), "{err}");
+
+    let h5ad = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/fixtures/tiny/tiny_raw.h5ad"
+    );
+    let ours = block_on(scx_bixverse::open(h5ad, &opts)).unwrap();
+    let core = block_on(scx_core::open(h5ad, &opts)).unwrap();
+    assert_eq!(ours.shape(), core.shape());
+}
+
+/// A `file://` URL is downloaded to a temporary file like any other URL.
+#[cfg(feature = "net")]
+#[test]
+fn open_reads_a_store_behind_a_url() {
+    let dir = TempDir::new().unwrap();
+    let opts = OpenOptions::new(10);
+    let url = |name: &str| format!("file://{}", dir.path().join(name).display());
+    let open_err = |name: &str| {
+        block_on(scx_bixverse::open(&url(name), &opts))
+            .err()
+            .unwrap()
+            .to_string()
+    };
+
+    write_store(&dir.path().join("v5.bin"));
+    let mut reader = block_on(scx_bixverse::open(&url("v5.bin"), &opts)).unwrap();
+    let (indptr, indices, data, _) = read_x(reader.as_mut());
+    assert_eq!((indptr, indices, data), expected_csr());
+
+    write_store_version(&dir.path().join("v3.bin"), 3);
+    let err = open_err("v3.bin");
+    assert!(err.contains("upgrade_store_to_v5"), "{err}");
+
+    std::fs::write(dir.path().join("junk.bin"), b"not a store").unwrap();
+    let err = open_err("junk.bin");
+    assert!(err.contains(&url("junk.bin")), "{err}");
 }
 
 #[test]

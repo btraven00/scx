@@ -993,6 +993,23 @@ mod tests {
         }
     }
 
+    /// The default `open` has no bixverse reader, and says which crate does.
+    #[test]
+    fn default_open_names_the_crate_for_a_bixverse_store() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("counts_cells.bin");
+        // The magic alone is enough for detection.
+        std::fs::write(&bin, b"SCRNASEQ").unwrap();
+        let err = futures::executor::block_on(concat(
+            &[bin.to_str().unwrap().to_string()],
+            &dir.path().join("out.h5ad"),
+            &ConcatOptions::default(),
+        ))
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("scx-bixverse crate"), "{err}");
+    }
+
     #[test]
     fn keys_default_to_file_stems() {
         let inputs = sv(&["/data/a.h5ad", "/other/b.h5ad"]);
