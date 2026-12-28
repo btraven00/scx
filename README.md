@@ -46,7 +46,7 @@ build can opt out with `--no-default-features` — see
 | Parquet, local or S3/GCS/HTTP (build with `--features net`) | ✓ | |
 | Seurat `.rds` / `.rda` (layers, cell and feature metadata, reductions, graphs; v3/v4 `Assay` and `SCTAssay`, v5 `Assay5`) | ✓ | [no](docs/rds-write.md) |
 | SingleCellExperiment / SpatialExperiment `.rds` (dgCMatrix assays, colData, rowData, reducedDims, spatialCoords) | ✓ | |
-| bixverse binary sparse store, v3 and v4 (build with `--features bixverse`) | ✓ | |
+| bixverse binary sparse store, v4 and v5 (build with `--features bixverse`) | ✓ | |
 
 Any readable format converts to any writable one: everything goes through a
 single internal representation. Input is detected by content; output by

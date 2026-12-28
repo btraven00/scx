@@ -29,7 +29,7 @@ fn py_err<E: std::fmt::Display>(e: E) -> PyErr {
 }
 
 fn open_reader(path: &str, opts: scx_core::OpenOptions) -> anyhow::Result<Box<dyn DatasetReader>> {
-    Ok(block_on(scx_core::open(path, &opts))?)
+    Ok(block_on(scx_bixverse::open(path, &opts))?)
 }
 
 /// `assay: None` leaves the choice to the reader: RNA for H5Seurat, the

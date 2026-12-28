@@ -1,0 +1,35 @@
+[package]
+name = "scx-bixverse"
+version = "0.6.2"
+edition = "2021"
+# zarrs needs 1.91; checked by the msrv job in ci.yml.
+rust-version = "1.91"
+description = "bixverse store input for the scx single-cell interop engine"
+authors = ["btraven <ben.uzh@pm.me>"]
+license = "MIT"
+repository = "https://github.com/btraven00/scx"
+
+[features]
+default = ["vendored-hdf5"]
+vendored-hdf5 = ["scx-core/vendored-hdf5"]
+# Typed obs/var sidecars (obs.parquet / var.parquet). Sync reader only: no
+# tokio or object_store, unlike `net`.
+parquet = ["dep:parquet", "dep:arrow"]
+# Stores behind a URL, downloaded to a temporary file first.
+net = ["scx-core/net"]
+
+[dependencies]
+scx-core = { path = "../scx-core", version = "0.6.2", default-features = false }
+async-trait = "0.1"
+# Reads the bixverse binary sparse store (file versions 4 and 5). No `h5`
+# feature: HDF5 comes from scx-core's hdf5-metno, never a second copy.
+bixverse-sc-data = { version = "0.16.0", default-features = false }
+flate2 = { version = "1", features = ["zlib-rs"] }
+tracing = "0.1"
+# Same pins as scx-core's `net`, so enabling both unifies.
+parquet = { version = "59", optional = true }
+arrow = { version = "59", optional = true }
+
+[dev-dependencies]
+futures = "0.3"
+tempfile = "3"

@@ -5,6 +5,7 @@
 | Path | Description |
 |------|-------------|
 | `crates/scx-core` | Rust core: readers, writers, IR, streaming traits |
+| `crates/scx-bixverse` | bixverse store reader, and an `open` that adds it to scx-core's |
 | `crates/scx-cli` | `scx` command-line tool |
 | `r/picklerick` | R package (extendr bindings) |
 | `python/picklerick` | Python package (hybrid: CLI-backed with optional native PyO3 acceleration) |

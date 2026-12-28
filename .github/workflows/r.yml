@@ -5,6 +5,7 @@ on:
     paths:
       - "r/picklerick/**"
       - "crates/scx-core/**"
+      - "crates/scx-bixverse/**"
       - "tests/fixtures/**"
       - "rproject.toml"
       - "rv.lock"
@@ -24,12 +25,14 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
-      # Build the R crate against the in-tree scx-core rather than the
-      # crates.io release it names, so core changes are tested here before a tag.
-      - name: Patch scx-core to the checkout
+      # Build the R crate against the in-tree scx crates rather than the
+      # crates.io releases it names, so changes to them are tested here before a tag.
+      - name: Patch the scx crates to the checkout
         run: |
-          printf '[patch.crates-io]\nscx-core = { path = "%s/crates/scx-core" }\n' "$GITHUB_WORKSPACE" >> ~/.cargo/config.toml
-          cargo tree --manifest-path r/picklerick/src/rust/Cargo.toml -p scx-core --depth 0 | grep -F "($GITHUB_WORKSPACE/crates/scx-core)"
+          printf '[patch.crates-io]\nscx-core = { path = "%s/crates/scx-core" }\nscx-bixverse = { path = "%s/crates/scx-bixverse" }\n' "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE" >> ~/.cargo/config.toml
+          for c in scx-core scx-bixverse; do
+            cargo tree --manifest-path r/picklerick/src/rust/Cargo.toml -p "$c" --depth 0 | grep -F "($GITHUB_WORKSPACE/crates/$c)"
+          done
       - uses: r-lib/actions/setup-r@v2
         with:
           use-public-rspm: true
@@ -108,9 +111,9 @@ jobs:
       - run: echo "$CARGO_HOME/bin" >> "$GITHUB_PATH"
       - uses: dtolnay/rust-toolchain@stable
       # Overwritten, not appended to: CARGO_HOME persists between runs.
-      - name: Patch scx-core to the checkout
+      - name: Patch the scx crates to the checkout
         run: |
-          printf '[patch.crates-io]\nscx-core = { path = "%s/crates/scx-core" }\n' "$GITHUB_WORKSPACE" > "$CARGO_HOME/config.toml"
+          printf '[patch.crates-io]\nscx-core = { path = "%s/crates/scx-core" }\nscx-bixverse = { path = "%s/crates/scx-bixverse" }\n' "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE" > "$CARGO_HOME/config.toml"
       - name: R packages
         run: |
           rv sync

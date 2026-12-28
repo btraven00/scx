@@ -5,7 +5,9 @@
 //! sniff-and-`match Format` blocks that were duplicated across the CLI
 //! subcommands and the Python/R bindings.
 
+use std::future::Future;
 use std::path::Path;
+use std::pin::Pin;
 
 use crate::bpcells::BpcellsDatasetReader;
 use crate::detect::{self, Format};
@@ -63,6 +65,18 @@ impl Default for OpenOptions {
     fn default() -> Self {
         Self::new(1000)
     }
+}
+
+/// The future an [`OpenFn`] returns.
+pub type OpenFuture<'a> =
+    Pin<Box<dyn Future<Output = Result<Box<dyn DatasetReader + Send>>> + Send + 'a>>;
+
+/// How `concat` and `merge` open their inputs: [`open`] by default. A crate
+/// that reads more formats (scx-bixverse) passes its own.
+pub type OpenFn = for<'a> fn(&'a str, &'a OpenOptions) -> OpenFuture<'a>;
+
+pub(crate) fn open_boxed<'a>(input: &'a str, opts: &'a OpenOptions) -> OpenFuture<'a> {
+    Box::pin(open(input, opts))
 }
 
 /// Detect the format of `input` and open the matching [`DatasetReader`].
@@ -147,19 +161,11 @@ pub async fn open(input: &str, opts: &OpenOptions) -> Result<Box<dyn DatasetRead
                 "'{input}' is a Zarr store, which requires building with the `zarr` feature"
             )));
         }
-        #[cfg(feature = "bixverse")]
-        Format::Bixverse => {
-            use crate::bixverse::{BixverseLayer, BixverseReader};
-            let layer = match opts.layer.as_deref() {
-                Some("norm") => BixverseLayer::Norm,
-                _ => BixverseLayer::Raw,
-            };
-            Box::new(BixverseReader::open(path, cs, layer)?)
-        }
-        #[cfg(not(feature = "bixverse"))]
+        // The reader lives in scx-bixverse, whose `open` wraps this one.
         Format::Bixverse => {
             return Err(ScxError::InvalidFormat(format!(
-                "'{input}' is a bixverse store, which requires building with the `bixverse` feature"
+                "'{input}' is a bixverse store, which requires building with the `bixverse` \
+                 feature (in Rust: open it with the scx-bixverse crate)"
             )));
         }
         Format::Parquet => {

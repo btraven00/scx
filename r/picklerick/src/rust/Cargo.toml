@@ -17,12 +17,13 @@ extendr-api = "0.7"
 # No vendored-hdf5: HDF5 comes from Rhdf5lib (see ../Makevars), as in rhdf5,
 # and its version picks the chunk-read ABI (scx-core/build.rs). No visium-hd
 # either: it pulls in parquet. release-please bumps the version with the rest
-# of the scx group; CI and the conda recipe patch it to the in-tree crate, so
+# of the scx group; CI and the conda recipe patch both to the in-tree crates, so
 # main is tested against main (docs/releasing.md).
-scx-core    = { version = "0.6.2", default-features = false, features = ["zarr", "bixverse"] } # x-release-please-version
-futures     = "0.3"
-anyhow      = "1"
-serde_json  = "1"
+scx-core     = { version = "0.6.2", default-features = false, features = ["zarr"] } # x-release-please-version
+scx-bixverse = { version = "0.6.2", default-features = false } # x-release-please-version
+futures      = "0.3"
+anyhow       = "1"
+serde_json   = "1"
 
 [profile.release]
 lto           = true
